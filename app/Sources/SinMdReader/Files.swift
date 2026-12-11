@@ -9,8 +9,13 @@ struct FileNode: Identifiable, Hashable {
 
 struct Project: Identifiable, Hashable {
     let id: URL
-    let name: String
     var root: FileNode
+}
+
+struct SidebarFolders: Codable {
+    var projects: [URL] = []
+    var archive: [URL] = []
+    var expansion: [String: Bool] = [:]
 }
 
 enum Files {
@@ -21,20 +26,24 @@ enum Files {
         markdownExtensions.contains(url.pathExtension.lowercased())
     }
 
-    /// The folder's Markdown files as a tree; folders with none are left out.
+    static func isVisibleFolderName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !skip.contains(name)
+            && !name.contains(where: { $0 == "/" || $0 == ":" || $0 == "\0" })
+    }
+
+    /// The folder tree includes empty directories so they can be managed in the sidebar.
     static func scan(_ url: URL, depth: Int = 0) -> FileNode {
         var children: [FileNode] = []
         if depth < 8, let entries = try? FileManager.default.contentsOfDirectory(
             at: url,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ) {
             for entry in entries {
                 if skip.contains(entry.lastPathComponent) { continue }
-                let isDir = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-                if isDir {
-                    let node = scan(entry, depth: depth + 1)
-                    if !(node.children ?? []).isEmpty { children.append(node) }
+                guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { continue }
+                if values.isDirectory == true {
+                    if values.isSymbolicLink != true { children.append(scan(entry, depth: depth + 1)) }
                 } else if isMarkdown(entry) {
                     children.append(FileNode(id: entry, name: entry.lastPathComponent, isDirectory: false, children: nil))
                 }
@@ -48,7 +57,19 @@ enum Files {
     }
 
     static func project(at url: URL) -> Project {
-        Project(id: url, name: url.lastPathComponent, root: scan(url))
+        Project(id: url, root: scan(url))
+    }
+
+    static func contains(_ url: URL, in folder: URL) -> Bool {
+        url.standardizedFileURL.pathComponents.starts(with: folder.standardizedFileURL.pathComponents)
+    }
+
+    static func relocating(_ url: URL, from folder: URL, to destination: URL) -> URL {
+        guard contains(url, in: folder) else { return url }
+        let relative = url.standardizedFileURL.pathComponents.dropFirst(folder.standardizedFileURL.pathComponents.count)
+        return relative.enumerated().reduce(destination) { base, entry in
+            base.appendingPathComponent(entry.element, isDirectory: entry.offset < relative.count - 1 || url.hasDirectoryPath)
+        }
     }
 
     static func firstFile(in node: FileNode) -> URL? {

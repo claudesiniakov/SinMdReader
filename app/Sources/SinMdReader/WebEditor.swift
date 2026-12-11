@@ -24,11 +24,12 @@ struct TocItem: Identifiable, Hashable {
 /// What the app asks of the document view. The web editor answers it today; a
 /// native editor can answer the same calls later without touching the app.
 protocol DocumentEditor: AnyObject {
-    func load(markdown: String)
+    func load(markdown: String, documentID: UUID)
     func setMode(_ mode: EditorMode)
     func run(command: String)
     func setLink(_ href: String)
     func goto(heading index: Int)
+    func insertDiagram(_ code: String, syntax: String, documentID: UUID)
     func setTheme(dark: Bool)
 }
 
@@ -37,7 +38,7 @@ protocol DocumentEditor: AnyObject {
 final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     let webView: WKWebView
 
-    var onChange: ((String) -> Void)?
+    var onChange: ((UUID, String) -> Void)?
     var onToc: (([TocItem]) -> Void)?
     var onMarks: ((Set<String>) -> Void)?
     var onLink: ((URL) -> Void)?
@@ -71,11 +72,16 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
 
     // MARK: DocumentEditor
 
-    func load(markdown: String) { call("sinmd.load(\(jsString(markdown)))") }
+    func load(markdown: String, documentID: UUID) {
+        call("sinmd.load(\(jsString(markdown)), \(jsString(documentID.uuidString)))")
+    }
     func setMode(_ mode: EditorMode) { call("sinmd.setMode(\(jsString(mode.rawValue)))") }
     func run(command: String) { call("sinmd.command(\(jsString(command)))") }
     func setLink(_ href: String) { call("sinmd.link(\(jsString(href)))") }
     func goto(heading index: Int) { call("sinmd.goto(\(index))") }
+    func insertDiagram(_ code: String, syntax: String, documentID: UUID) {
+        call("sinmd.insertDiagram(\(jsString(code)), \(jsString(syntax)), \(jsString(documentID.uuidString)))")
+    }
     func setTheme(dark: Bool) {
         if logging { NSLog("bridge: theme %@", dark ? "dark" : "light") }
         call("sinmd.setTheme(\(jsString(dark ? "dark" : "light")))")
@@ -93,7 +99,10 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
             pending.removeAll()
             for script in queued { webView.evaluateJavaScript(script, completionHandler: nil) }
         case "change":
-            if let markdown = body["markdown"] as? String { onChange?(markdown) }
+            if let rawID = body["documentID"] as? String, let id = UUID(uuidString: rawID),
+               let markdown = body["markdown"] as? String {
+                onChange?(id, markdown)
+            }
         case "toc":
             let raw = body["items"] as? [[String: Any]] ?? []
             let items = raw.enumerated().map { index, item in

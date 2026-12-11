@@ -41,7 +41,36 @@ const SYNTAXES = {
   structurizr: 'structurizr', c4: 'structurizr', wardley: 'wardley',
 };
 
-const state = { markdown: '', mode: 'wysiwyg', theme: 'light' };
+function diagramSyntax(language) {
+  const key = (language || '').toLowerCase();
+  return Object.hasOwn(SYNTAXES, key) ? SYNTAXES[key] : undefined;
+}
+
+function diagramFence(code) {
+  const length = (code.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length + 1), 3);
+  return '`'.repeat(length);
+}
+
+const DiagramCodeBlock = CodeBlockLowlight.extend({
+  addStorage() {
+    return {
+      ...this.parent?.(),
+      markdown: {
+        serialize(state, node) {
+          const language = node.attrs.language || '';
+          const fence = diagramSyntax(language) ? diagramFence(node.textContent) : '```';
+          state.write(fence + language + '\n');
+          state.text(node.textContent, false);
+          state.ensureNewLine();
+          state.write(fence);
+          state.closeBlock(node);
+        },
+      },
+    };
+  },
+});
+
+const state = { markdown: '', documentID: null, mode: 'wysiwyg', theme: 'light' };
 let loading = false;
 let syncTimer = 0;
 
@@ -51,7 +80,7 @@ const editor = new Editor({
   element: $('wysiwyg'),
   extensions: [
     StarterKit.configure({ codeBlock: false, link: { openOnClick: false, autolink: true } }),
-    CodeBlockLowlight.configure({ lowlight: createLowlight(common), defaultLanguage: 'plaintext' }),
+    DiagramCodeBlock.configure({ lowlight: createLowlight(common), defaultLanguage: 'plaintext' }),
     TableKit.configure({ table: { resizable: false } }),
     TaskList,
     TaskItem.configure({ nested: true }),
@@ -109,7 +138,7 @@ const md = new MarkdownIt({
   html: true,
   linkify: true,
   highlight(code, lang) {
-    const syntax = SYNTAXES[(lang || '').toLowerCase()];
+    const syntax = diagramSyntax(lang);
     if (syntax) {
       return `<pre class="diagram" data-syntax="${syntax}" data-code="${encodeURIComponent(code)}">${esc(code)}</pre>`;
     }
@@ -148,7 +177,7 @@ async function renderPreview() {
 
 function setMarkdown(text) {
   state.markdown = text;
-  post('change', { markdown: text });
+  post('change', { documentID: state.documentID, markdown: text });
   reportToc();
 }
 
@@ -256,7 +285,10 @@ function cmLinePrefix(prefix) {
 
 function cmInsertBlock(text) {
   const s = cm.state;
-  const line = s.doc.lineAt(s.selection.main.head);
+  const cursorLine = s.doc.lineAt(s.selection.main.head);
+  const codeBlock = md.parse(s.doc.toString(), {}).find(({ type, map }) =>
+    (type === 'fence' || type === 'code_block') && map[0] < cursorLine.number && cursorLine.number <= map[1]);
+  const line = codeBlock ? s.doc.line(codeBlock.map[1]) : cursorLine;
   const pre = line.text.trim() ? '\n\n' : '';
   const pos = line.text.trim() ? line.to : line.from;
   cm.dispatch({ changes: { from: pos, insert: pre + text + '\n' }, selection: { anchor: pos + pre.length + text.length + 1 } });
@@ -271,13 +303,15 @@ const SOURCE = {
   task: () => cmLinePrefix('- [ ] '), codeblock: () => cmWrap('```\n', '\n```', 'код'),
   table: () => cmInsertBlock('| Колонка 1 | Колонка 2 |\n| --- | --- |\n|  |  |'),
   hr: () => cmInsertBlock('---'), undo: () => cmUndo(cm), redo: () => cmRedo(cm),
-  diagram: () => cmInsertBlock('```mermaid\nflowchart LR\n  A[Начало] --> B[Конец]\n```'),
 };
 
 // ---------- API for the app ----------
 
 window.sinmd = {
-  load(markdown) {
+  load(markdown, documentID) {
+    // Send delayed edits with the old document ID before loading the next tab.
+    if (syncTimer) syncFromWysiwyg();
+    state.documentID = documentID;
     loading = true;
     state.markdown = markdown;
     editor.commands.setContent(markdown);
@@ -317,15 +351,6 @@ window.sinmd = {
       SOURCE[id]?.();
       return;
     }
-    if (id === 'diagram') {
-      editor.chain().focus().insertContent({
-        type: 'codeBlock',
-        attrs: { language: 'mermaid' },
-        content: [{ type: 'text', text: 'flowchart LR\n  A[Начало] --> B[Конец]' }],
-      }).run();
-      syncFromWysiwyg();
-      return;
-    }
     WY[id]?.(editor.chain().focus())?.run();
     if (syncTimer) syncFromWysiwyg();
   },
@@ -362,6 +387,27 @@ window.sinmd = {
     if (!el) return;
     const scroller = state.mode === 'read' ? document.scrollingElement : $('wysiwygScroll');
     scroller.scrollTop = el.offsetTop - 16;
+  },
+
+  insertDiagram(code, syntax, documentID) {
+    const language = diagramSyntax(syntax);
+    if (!language || state.documentID !== documentID || state.mode === 'read' || !code.trim()) return;
+    if (state.mode === 'source') {
+      const fence = diagramFence(code);
+      const body = code.endsWith('\n') ? code : code + '\n';
+      cmInsertBlock(fence + language + '\n' + body + fence);
+      return;
+    }
+    const node = {
+      type: 'codeBlock',
+      attrs: { language },
+      content: [{ type: 'text', text: code }],
+    };
+    const { $head } = editor.state.selection;
+    const chain = editor.chain().focus();
+    if ($head.parent.type.name === 'codeBlock') chain.insertContentAt($head.after(), node).run();
+    else chain.insertContent(node).run();
+    if (syncTimer) syncFromWysiwyg();
   },
 
   /** Used by the app's self-check to type into the visual editor. */

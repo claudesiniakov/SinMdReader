@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WebKit
 
@@ -39,8 +40,8 @@ struct ContentView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button { state.openFolder() } label: { Image(systemName: "folder") }
-                    .help("Открыть папку (⌘O)")
+                Button { state.openFolder() } label: { Image(systemName: "folder.badge.plus") }
+                    .help("Добавить папки (⌘O)")
             }
             ToolbarItem(placement: .principal) {
                 Picker("Режим", selection: modeSelection) {
@@ -53,7 +54,7 @@ struct ContentView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { state.save() } label: { Image(systemName: "arrow.down.document") }
                     .help("Сохранить (⌘S)")
-                    .disabled(!state.isDirty)
+                    .disabled(!state.canSave)
                 Menu {
                     Picker("Тема", selection: $state.theme) {
                         ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
@@ -84,6 +85,11 @@ struct ContentView: View {
             Text(state.message ?? "")
         }
         .sheet(isPresented: $updater.showSheet) { UpdateSheet(updater: updater) }
+        .sheet(item: $state.diagramDraft) { draft in
+            DiagramComposer(syntax: draft.syntax, dark: state.dark) { code in
+                state.insertDiagram(code, draft: draft)
+            }
+        }
         .onAppear {
             state.reopenWindow = { openWindow(id: "main") }
             state.openSettingsAction = { openSettings() }
@@ -93,35 +99,107 @@ struct ContentView: View {
 
 struct Sidebar: View {
     @EnvironmentObject private var state: AppState
+    @State private var archiveExpanded = false
 
     private var selection: Binding<URL?> {
         Binding(get: { state.selected }, set: { if let url = $0 { state.openIfFile(url) } })
     }
 
     var body: some View {
-        List(selection: selection) {
-            if state.projects.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Папка не открыта").foregroundStyle(.secondary)
-                    Button("Открыть папку…") { state.openFolder() }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Папки").font(.headline)
+                Spacer()
+                Button { state.openFolder() } label: {
+                    Label("Добавить папки…", systemImage: "plus").labelStyle(.iconOnly)
                 }
-                .padding(.vertical, 6)
+                .buttonStyle(.borderless)
+                .help("Добавить папки (⌘O)")
             }
-            ForEach(state.projects) { project in
-                Section(project.name) {
-                    OutlineGroup(project.root.children ?? [], children: \.children) { node in
-                        Label {
-                            Text(node.isDirectory ? node.name : node.id.deletingPathExtension().lastPathComponent)
-                        } icon: {
-                            Image(systemName: node.isDirectory ? "folder" : "text.document")
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            List(selection: selection) {
+                if state.projects.isEmpty && state.archivedFolders.isEmpty {
+                    Text("Добавьте папку с Markdown-файлами.").foregroundStyle(.secondary)
+                }
+                ForEach(state.projects) { project in
+                    SidebarFolderRow(folder: project.root, isProject: true)
+                }
+                if !state.archivedFolders.isEmpty {
+                    DisclosureGroup(isExpanded: $archiveExpanded) {
+                        ForEach(state.archivedFolders, id: \.self) { folder in
+                            HStack {
+                                Label(folder.lastPathComponent, systemImage: "folder")
+                                    .lineLimit(1)
+                                Spacer()
+                                Button { state.addFolders([folder], openFirst: false) } label: {
+                                    Label("Вернуть из архива", systemImage: "arrow.uturn.backward")
+                                        .labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Вернуть из архива")
+                            }
+                            .help(folder.path)
+                            .contextMenu {
+                                Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
+                                Button("Переименовать…") { state.renameFolder(folder) }
+                                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                                Divider()
+                                Button("Убрать из списка") { state.removeFolderFromSidebar(folder) }
+                                Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder) }
+                            }
                         }
-                        .tag(node.id)
-                        .help(node.id.path)
+                    } label: {
+                        Label("Архив", systemImage: "archivebox")
                     }
                 }
             }
+            .listStyle(.sidebar)
         }
-        .listStyle(.sidebar)
+    }
+}
+
+private struct SidebarFolderRow: View {
+    @EnvironmentObject private var state: AppState
+    let folder: FileNode
+    var isProject = false
+
+    private var expanded: Binding<Bool> {
+        Binding(get: { state.isFolderExpanded(folder.id, byDefault: isProject) },
+                set: { state.setFolderExpanded(folder.id, $0) })
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: expanded) {
+            ForEach(folder.children ?? []) { node in
+                if node.isDirectory {
+                    SidebarFolderRow(folder: node)
+                } else {
+                    Label(node.id.deletingPathExtension().lastPathComponent, systemImage: "text.document")
+                        .lineLimit(1)
+                        .tag(node.id)
+                        .help(node.id.path)
+                }
+            }
+        } label: {
+            Label(folder.name, systemImage: expanded.wrappedValue ? "folder.fill" : "folder")
+                .lineLimit(1)
+                .fontWeight(isProject ? .semibold : .regular)
+                .help(folder.id.path)
+                .contextMenu {
+                    Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
+                    Button("Переименовать…") { state.renameFolder(folder.id) }
+                    Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.id]) }
+                    Button("Обновить дерево") { state.refresh() }
+                    Divider()
+                    if isProject {
+                        Button("В архив") { state.archiveFolder(folder.id) }
+                        Button("Убрать из списка") { state.removeFolderFromSidebar(folder.id) }
+                    }
+                    Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder.id) }
+                }
+        }
     }
 }
 
@@ -142,7 +220,7 @@ struct EditorPane: View {
                 Text(state.mode.title)
                 Spacer()
                 if state.isDirty { Label("не сохранено", systemImage: "circle.fill").labelStyle(.titleAndIcon) }
-                Text(state.currentFile == nil ? "демо" : "UTF-8 · Markdown")
+                Text(state.activeTab?.isDemo == true ? "демо" : "UTF-8 · Markdown")
                 if let badge = updater.badge {
                     Button { updater.showSheet = true } label: {
                         Label(badge, systemImage: "arrow.down.circle")
@@ -197,7 +275,7 @@ let tools: [Tool] = [
     Tool("task", symbol: "checklist", help: "Список задач"),
     Tool("codeblock", symbol: "curlybraces", help: "Блок кода"),
     Tool("table", symbol: "tablecells", help: "Таблица"),
-    Tool("diagram", symbol: "point.3.connected.trianglepath.dotted", help: "Диаграмма Mermaid"),
+    Tool("diagram", symbol: "point.3.connected.trianglepath.dotted", help: "Добавить диаграмму Mermaid"),
     Tool("hr", symbol: "minus", help: "Разделитель"),
     Tool("undo", symbol: "arrow.uturn.backward", help: "Отменить"),
     Tool("redo", symbol: "arrow.uturn.forward", help: "Повторить"),
@@ -207,9 +285,13 @@ let tools: [Tool] = [
 struct ToolButton: View {
     @EnvironmentObject private var state: AppState
     let tool: Tool
+    var onPick: () -> Void = {}
 
     var body: some View {
-        Button { state.run(tool.id) } label: {
+        Button {
+            onPick()
+            state.run(tool.id)
+        } label: {
             Group {
                 if let symbol = tool.symbol {
                     Image(systemName: symbol)
@@ -222,6 +304,18 @@ struct ToolButton: View {
         .buttonStyle(.bordered)
         .tint(state.activeMarks.contains(tool.id) ? Color.accentColor : nil)
         .help(tool.help)
+    }
+}
+
+private struct InspectorToolGrid: View {
+    @EnvironmentObject private var state: AppState
+    var onPick: () -> Void = {}
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
+            ForEach(tools) { ToolButton(tool: $0, onPick: onPick) }
+        }
+        .disabled(state.mode == .read)
     }
 }
 
@@ -260,42 +354,83 @@ struct InspectorPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Инструменты")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
-                ForEach(tools) { ToolButton(tool: $0) }
+            ForEach(state.inspectorOrder) { section in
+                if section != state.inspectorOrder.first { Divider() }
+                VStack(alignment: .leading, spacing: 0) {
+                    if section == .tools {
+                        Text(section.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 10)
+                        InspectorToolGrid().padding(10)
+                    } else {
+                        let isCollapsed = state.collapsedInspectorSections.contains(section)
+                        sectionToggle(section, isCollapsed: isCollapsed)
+                        if !isCollapsed {
+                            if section == .contents { TocList() }
+                            else { diagramMenu }
+                        }
+                    }
+                }
             }
-            .padding(10)
-            .disabled(state.mode == .read)
-
-            Divider()
-
-            Text("Содержание")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-            TocList()
-
+            if state.collapsedInspectorSections.contains(.contents) { Spacer(minLength: 0) }
             Divider()
             SettingsButton()
                 .padding(10)
         }
     }
+
+    private var diagramMenu: some View {
+        Menu {
+            DiagramTypeChoices()
+        } label: {
+            Label("Добавить диаграмму", systemImage: "plus")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+    }
+
+    private func sectionToggle(_ section: InspectorSection, isCollapsed: Bool) -> some View {
+        Button { state.toggleInspectorSection(section) } label: {
+            HStack {
+                Text(section.title)
+                Spacer(minLength: 8)
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .accessibilityHidden(true)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isCollapsed ? "Свёрнуто" : "Развёрнуто")
+        .help(isCollapsed ? "Развернуть раздел" : "Свернуть раздел")
+    }
 }
 
-/// Компактная панель: инструменты одной колонкой иконок, содержание — во всплывающем окне.
+/// Компактная панель: колонку инструментов можно свернуть до кнопки с палитрой.
 struct CompactInspector: View {
     static let width: CGFloat = 52
 
     @EnvironmentObject private var state: AppState
+    @State private var showToolsPopover = false
 
     var body: some View {
         VStack(spacing: 0) {
-            toolColumn
+            ForEach(state.inspectorOrder) { section in
+                if section != state.inspectorOrder.first { Divider() }
+                switch section {
+                case .tools:
+                    if state.compactToolsCollapsed { toolsButton }
+                    else { toolColumn }
+                case .contents: contentsButton
+                case .diagrams: diagramMenu
+                }
+            }
+            if state.compactToolsCollapsed { Spacer(minLength: 0) }
             Divider()
             SettingsButton(compact: true)
                 .padding(8)
@@ -303,25 +438,80 @@ struct CompactInspector: View {
     }
 
     private var toolColumn: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 4) {
-                Button { state.showTocPopover.toggle() } label: {
-                    Image(systemName: "list.bullet.indent").frame(maxWidth: .infinity, minHeight: 20)
-                }
-                .buttonStyle(.bordered)
-                .help("Содержание")
-                .popover(isPresented: $state.showTocPopover, arrowEdge: .leading) {
-                    TocList { state.showTocPopover = false }
-                        .environmentObject(state)
-                        .frame(width: 260, height: 340)
-                }
-                Divider().padding(.vertical, 4)
-                ForEach(tools) { ToolButton(tool: $0) }
-                    .disabled(state.mode == .read)
+        VStack(spacing: 0) {
+            compactButton("Свернуть инструменты", symbol: "arrow.down.right.and.arrow.up.left") {
+                state.compactToolsCollapsed = true
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 10)
+            Divider()
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 4) {
+                    ForEach(tools) { ToolButton(tool: $0) }
+                        .disabled(state.mode == .read)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+            }
         }
+    }
+
+    private var toolsButton: some View {
+        compactButton("Инструменты", symbol: "wrench.and.screwdriver") {
+            showToolsPopover.toggle()
+        }
+        .popover(isPresented: $showToolsPopover, arrowEdge: .leading) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Инструменты").font(.headline)
+                    Spacer()
+                    Button {
+                        showToolsPopover = false
+                        state.compactToolsCollapsed = false
+                    } label: {
+                        Label("Развернуть", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .help("Развернуть инструменты в панели")
+                }
+                InspectorToolGrid { showToolsPopover = false }
+                    .environmentObject(state)
+            }
+            .padding(12)
+            .frame(width: 264)
+        }
+    }
+
+    private var contentsButton: some View {
+        compactButton("Содержание", symbol: "list.bullet.indent") {
+            state.showTocPopover.toggle()
+        }
+        .popover(isPresented: $state.showTocPopover, arrowEdge: .leading) {
+            TocList { state.showTocPopover = false }
+                .environmentObject(state)
+                .frame(width: 260, height: 340)
+        }
+    }
+
+    private var diagramMenu: some View {
+        Menu {
+            DiagramTypeChoices()
+        } label: {
+            Label("Добавить диаграмму", systemImage: "point.3.connected.trianglepath.dotted")
+                .labelStyle(.iconOnly)
+                .frame(maxWidth: .infinity, minHeight: 20)
+        }
+        .menuIndicator(.hidden)
+        .help("Добавить диаграмму")
+        .padding(8)
+    }
+
+    private func compactButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .frame(maxWidth: .infinity, minHeight: 20)
+        }
+        .buttonStyle(.bordered)
+        .help(title)
+        .padding(8)
     }
 }
 
@@ -331,12 +521,29 @@ struct TabStrip: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(state.tabs) { tab in
-                    TabChip(tab: tab, active: tab.id == state.activeTabID)
+        HStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(state.tabs) { tab in
+                            TabChip(tab: tab, active: tab.id == state.activeTabID)
+                                .id(tab.id)
+                        }
+                    }
+                }
+                .onChange(of: state.activeTabID) { _, id in
+                    if let id { proxy.scrollTo(id) }
                 }
             }
+            Divider()
+            Button { state.newTab() } label: {
+                Label("Новая вкладка", systemImage: "plus")
+                    .labelStyle(.iconOnly)
+                    .frame(width: 32, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Новая вкладка")
         }
         // Иначе ScrollView в VStack тянется по высоте и растягивает вкладки на всё окно.
         .fixedSize(horizontal: false, vertical: true)
@@ -390,6 +597,6 @@ struct TabChip: View {
             Button("Закрыть") { state.closeTab(tab.id) }
             Button("Закрыть остальные") { state.closeOtherTabs(tab.id) }
         }
-        .help(tab.file?.path ?? "демо-документ")
+        .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
     }
 }

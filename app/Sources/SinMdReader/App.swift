@@ -65,13 +65,13 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Новый файл…") { state.newFile() }
                 .keyboardShortcut("n")
-            Button("Открыть папку…") { state.openFolder() }
+            Button("Добавить папки…") { state.openFolder() }
                 .keyboardShortcut("o")
         }
         CommandGroup(replacing: .saveItem) {
             Button("Сохранить") { state.save() }
                 .keyboardShortcut("s")
-                .disabled(!state.isDirty)
+                .disabled(!state.canSave)
             Button("Сохранить как…") { state.saveAs() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
         }

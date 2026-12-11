@@ -17,6 +17,11 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            Section("Порядок в правой панели") {
+                ForEach(state.inspectorOrder) { section in
+                    inspectorOrderRow(section)
+                }
+            }
             Section("Обновления") {
                 Toggle("Проверять автоматически (не чаще раза в сутки)", isOn: $updater.autoCheck)
                 HStack {
@@ -35,6 +40,25 @@ struct SettingsView: View {
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
         .navigationTitle("Настройки")
+    }
+
+    private func inspectorOrderRow(_ section: InspectorSection) -> some View {
+        HStack {
+            Text(section.title)
+            Spacer()
+            Button { state.moveInspectorSection(section, by: -1) } label: {
+                Label("Переместить «\(section.title)» вверх", systemImage: "arrow.up").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .help("Переместить вверх")
+            .disabled(state.inspectorOrder.first == section)
+            Button { state.moveInspectorSection(section, by: 1) } label: {
+                Label("Переместить «\(section.title)» вниз", systemImage: "arrow.down").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .help("Переместить вниз")
+            .disabled(state.inspectorOrder.last == section)
+        }
     }
 }
 

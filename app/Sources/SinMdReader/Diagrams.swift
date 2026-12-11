@@ -85,11 +85,11 @@ final class Diagrams {
         var arguments: [Any] = [source]
         arguments.append(syntax ?? NSNull())
         let result: Result<String, DiagramError>
-        if let value = render.call(withArguments: arguments),
-           let svg = value.forProperty("svg")?.toString(), !svg.isEmpty, svg != "undefined" {
+        let value = render.call(withArguments: arguments)
+        if let svg = value?.forProperty("svg")?.toString(), !svg.isEmpty, svg != "undefined" {
             result = .success(svg)
         } else {
-            let message = render.call(withArguments: arguments)?.forProperty("error")?.toString()
+            let message = value?.forProperty("error")?.toString()
             result = .failure(DiagramError(message: message ?? "не удалось нарисовать диаграмму"))
         }
         if cache.count > 200 { cache.removeAll() }

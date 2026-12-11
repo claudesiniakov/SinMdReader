@@ -114,7 +114,7 @@ extension AppState {
         let original = "# Проверка\n\nПервый абзац.\n\n## Второй раздел\n\n```mermaid\nflowchart LR\n  A[Старт] --> B[Финиш]\n```\n"
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? original.write(to: file, atomically: true, encoding: .utf8)
-        projects = [Files.project(at: dir)]
+        addFolders([dir], openFirst: false)
         open(file)
         await pause(1.2)
         expect(currentFile == file, "файл открыт")
@@ -152,6 +152,18 @@ extension AppState {
         expect(markdown != onDisk, "кнопка «H2» изменила исходный текст")
         expect(isDirty, "команда в режиме Markdown помечает изменения")
 
+        for syntax in DiagramSyntax.allCases {
+            let result = Diagrams.shared.svg(for: syntax.starterCode, syntax: syntax.rawValue)
+            expect((try? result.get())?.contains("<svg") == true, "диаграммы: шаблон \(syntax.title) рисуется")
+        }
+        if let activeTabID {
+            let draft = DiagramDraft(syntax: .dot, documentID: activeTabID)
+            insertDiagram(draft.syntax.starterCode, draft: draft)
+            await pause(0.6)
+            expect(markdown.contains("```dot\n" + draft.syntax.starterCode + "\n```"),
+                   "диаграммы: вставка в исходник добавляет код и тег формата")
+        }
+
         // Jumping to a heading must not break anything.
         if let second = toc.last { goto(second) }
         await pause(0.5)
@@ -175,6 +187,17 @@ extension AppState {
 
         // Правая панель в трёх состояниях: место под редактор растёт от «открыта» к «скрыта».
         let startPanel = panel
+        let startOrder = inspectorOrder
+        if let position = startOrder.firstIndex(of: .diagrams) {
+            for _ in 0..<position { moveInspectorSection(.diagrams, by: -1) }
+            moveInspectorSection(.diagrams, by: -1)
+            expect(inspectorOrder.first == .diagrams && InspectorSection.savedOrder(in: .standard) == inspectorOrder,
+                   "правая панель: диаграммы перемещаются наверх, порядок сохраняется")
+            for _ in 0..<position { moveInspectorSection(.diagrams, by: 1) }
+            expect(inspectorOrder == startOrder, "правая панель: диаграммы возвращаются на прежнее место")
+        } else {
+            expect(false, "правая панель: диаграммы есть в настройке порядка")
+        }
         expect(PanelState.open.next.next.next == .open, "правая панель: по кругу открыта → компактная → скрыта")
         var widths: [PanelState: CGFloat] = [:]
         for state in [PanelState.open, .compact, .closed] {
@@ -251,6 +274,25 @@ extension AppState {
         expect(tabs.count == 1 && currentFile == nil && markdown.contains("SinMdReader"),
                "закрытие последней вкладки открывает демо заново")
 
+        setMode(.read)
+        newTab()
+        await pause(0.6)
+        let draftID = activeTabID
+        expect(tabs.count == 2 && currentFile == nil && markdown.isEmpty && mode == .wysiwyg && canSave,
+               "плюс: открывается пустой документ, который можно редактировать и сохранить")
+        editor.webView.evaluateJavaScript("sinmd.insert('Черновик')", completionHandler: nil)
+        await pause(0.6)
+        newTab()
+        await pause(0.6)
+        expect(tabs.count == 3 && activeTabID != draftID && markdown.isEmpty,
+               "плюс: следующий документ открывается в отдельной вкладке")
+        closeActiveTab()
+        await pause(0.6)
+        expect(activeTabID == draftID && markdown.contains("Черновик") && isDirty,
+               "плюс: правки несохранённого документа остаются в его вкладке")
+        savedMarkdown = markdown
+        closeActiveTab()
+
         // В меню ⌘W — «Закрыть вкладку», а не закрытие окна; ⌃Tab листает вкладки.
         let menuKeys: [(String, String, NSEvent.ModifierFlags)] = (NSApp.mainMenu?.items ?? []).flatMap { top in
             (top.submenu?.items ?? []).compactMap { item in
@@ -264,6 +306,8 @@ extension AppState {
                "⌃Tab — «Следующая вкладка»")
         expect(menuKeys.contains { $0.0 == "Предыдущая вкладка" && $0.1 == "\t" && $0.2 == [.control, .shift] },
                "⌃⇧Tab — «Предыдущая вкладка»")
+
+        checkSidebarFolders(expect)
 
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
         let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")
@@ -287,5 +331,63 @@ extension AppState {
         NSLog("check: итог — %@", failures.isEmpty ? "все проверки пройдены" : "провалов: \(failures.count): \(failures.joined(separator: "; "))")
         try? FileManager.default.removeItem(at: dir)
         exit(failures.isEmpty ? 0 : 1)
+    }
+
+    private func checkSidebarFolders(_ expect: (Bool, String) -> Void) {
+        let manager = FileManager.default
+        let base = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = base.appendingPathComponent("Проект", isDirectory: true)
+        let neighbor = base.appendingPathComponent("Проект 2", isDirectory: true)
+        let subfolder = folder.appendingPathComponent("Заметки", isDirectory: true)
+        let file = subfolder.appendingPathComponent("Файл.md")
+        defer { try? manager.removeItem(at: base) }
+        do {
+            try manager.createDirectory(at: subfolder, withIntermediateDirectories: true)
+            try manager.createDirectory(at: neighbor, withIntermediateDirectories: false)
+            try "# Исходный текст".write(to: file, atomically: true, encoding: .utf8)
+            let count = projects.count
+            addFolders([folder, neighbor, folder], openFirst: false)
+            expect(projects.count == count + 2, "панель: несколько папок сразу, без дублей")
+            setFolderExpanded(folder, false)
+            setFolderExpanded(subfolder, true)
+            open(file)
+            markdown = "# Несохранённая правка"
+
+            archiveFolder(folder)
+            expect(archivedFolders.contains(folder) && !projects.contains { $0.id == folder } && isDirty,
+                   "панель: архив скрывает папку и сохраняет открытую вкладку с правками")
+            addFolders([folder], openFirst: false)
+            expect(!archivedFolders.contains(folder) && !isFolderExpanded(folder, byDefault: true),
+                   "панель: возврат из архива сохраняет свёрнутое состояние")
+
+            do {
+                try renameFolder(folder, to: neighbor.lastPathComponent)
+                expect(false, "панель: занятое имя папки отклонено")
+            } catch {
+                expect(currentFile == file && isDirty && manager.fileExists(atPath: neighbor.path),
+                       "панель: ошибка переименования сохраняет папки и вкладку")
+            }
+
+            let renamed = base.appendingPathComponent("Переименован", isDirectory: true)
+            let renamedSubfolder = renamed.appendingPathComponent(subfolder.lastPathComponent, isDirectory: true)
+            let renamedFile = renamedSubfolder.appendingPathComponent(file.lastPathComponent)
+            try renameFolder(folder, to: renamed.lastPathComponent)
+            expect(currentFile == renamedFile && isDirty && projects.contains { $0.id == neighbor },
+                   "панель: переименование обновляет путь открытого файла и сохраняет соседний проект")
+            expect(!isFolderExpanded(renamed, byDefault: true) && isFolderExpanded(renamedSubfolder, byDefault: false),
+                   "панель: переименование сохраняет состояние папки и подпапок")
+            save()
+            expect((try? String(contentsOf: renamedFile, encoding: .utf8)) == markdown && !isDirty,
+                   "панель: правка сохраняется по новому пути")
+
+            removeFolderFromSidebar(renamed)
+            expect(!projects.contains { $0.id == renamed } && manager.fileExists(atPath: renamedFile.path),
+                   "панель: удаление из списка сохраняет файлы на диске")
+            removeFolderFromSidebar(neighbor)
+            if isDirty { savedMarkdown = markdown }
+            closeActiveTab()
+        } catch {
+            expect(false, "панель: \(error.localizedDescription)")
+        }
     }
 }
