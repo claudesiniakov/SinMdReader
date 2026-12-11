@@ -16,15 +16,34 @@ extension AppState {
         try? await Task.sleep(nanoseconds: UInt64(seconds * max(1, pace) * 1_000_000_000))
     }
 
-    /// The window drawn into a file: screen recording is not needed, and on current
-    /// macOS cacheDisplay renders the out-of-process web view as well.
+    /// The window drawn into a file: screen recording is not needed. The out-of-process
+    /// web view is snapshotted separately and pasted in — cacheDisplay may leave it blank.
     private func shoot(name: String) async {
         guard let dir = ProcessInfo.processInfo.environment["SINMD_SHOTS"] else { return }
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
               let view = window.contentView else { return }
+        let page: NSImage? = await withCheckedContinuation { continuation in
+            let config = WKSnapshotConfiguration()
+            config.afterScreenUpdates = true
+            editor.webView.takeSnapshot(with: config) { image, _ in continuation.resume(returning: image) }
+        }
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(rep)
+        if let page {
+            // Рамка веб-вида в координатах contentView: через окно, чтобы не зависеть от
+            // того, как SwiftUI-цепочка считает офсеты у полноразмерного contentView.
+            let inWindow = editor.webView.convert(editor.webView.bounds, to: nil)
+            let contentInWindow = view.convert(view.bounds, to: nil)
+            let frame = inWindow.offsetBy(dx: -contentInWindow.minX, dy: -contentInWindow.minY)
+            image.lockFocus()
+            page.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
+            image.unlockFocus()
+        }
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
         try? png.write(to: url)
         NSLog("shot: %@ %.0fx%.0f", url.path, rep.size.width, rep.size.height)
