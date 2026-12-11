@@ -3,24 +3,32 @@ import SwiftUI
 @main
 struct SinMdReaderApp: App {
     @StateObject private var state = AppState.shared
+    @StateObject private var updater = Updater.shared
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(state)
+                .environmentObject(updater)
                 .frame(minWidth: 860, minHeight: 540)
         }
         .windowToolbarStyle(.unified)
         .commands {
-            AppCommands(state: state)
+            AppCommands(state: state, updater: updater)
         }
     }
 }
 
 struct AppCommands: Commands {
     @ObservedObject var state: AppState
+    @ObservedObject var updater: Updater
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Проверить обновления…") { updater.checkFromMenu() }
+                .disabled(updater.isBusy)
+            Toggle("Проверять обновления автоматически", isOn: $updater.autoCheck)
+        }
         CommandGroup(replacing: .newItem) {
             Button("Новый файл…") { state.newFile() }
                 .keyboardShortcut("n")

@@ -3,6 +3,7 @@ import WebKit
 
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var updater: Updater
 
     private var modeSelection: Binding<EditorMode> {
         Binding(get: { state.mode }, set: { state.setMode($0) })
@@ -49,6 +50,7 @@ struct ContentView: View {
         } message: {
             Text(state.message ?? "")
         }
+        .sheet(isPresented: $updater.showSheet) { UpdateSheet(updater: updater) }
     }
 }
 
@@ -88,6 +90,7 @@ struct Sidebar: View {
 
 struct EditorPane: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var updater: Updater
 
     var body: some View {
         VStack(spacing: 0) {
@@ -101,6 +104,14 @@ struct EditorPane: View {
                 Spacer()
                 if state.isDirty { Label("не сохранено", systemImage: "circle.fill").labelStyle(.titleAndIcon) }
                 Text(state.currentFile == nil ? "демо" : "UTF-8 · Markdown")
+                if let badge = updater.badge {
+                    Button { updater.showSheet = true } label: {
+                        Label(badge, systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Подробности и установка обновления")
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)

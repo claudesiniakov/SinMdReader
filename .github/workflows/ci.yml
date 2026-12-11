@@ -38,6 +38,8 @@ jobs:
         run: |
           bash -n scripts/build-app.sh
           bash -n scripts/sign-app.sh
+          bash -n scripts/sign-release.sh
+          swiftc -parse scripts/update-key.swift
 
       - name: Package SinMdReader.app
         run: ./scripts/build-app.sh
@@ -151,7 +153,9 @@ jobs:
           cat artifact/RELEASE_NOTES.md
 
       # Публикация штатным gh, без сторонних действий с правом записи в репозиторий.
-      - name: Публикация релиза
+      # Релиз выходит черновиком: приложение черновики не видит, а открывает его офлайн-подпись
+      # (scripts/sign-release.sh) — ключа от неё на GitHub нет.
+      - name: Черновик релиза
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -161,16 +165,19 @@ jobs:
           # Повторный прогон и ответы GitHub 5xx не должны оставлять тег без релиза.
           for attempt in 1 2 3; do
             if gh release view "$TAG" > /dev/null 2>&1; then
-              gh release upload "$TAG" artifact/SinMdReader.zip artifact/SinMdReader.zip.sha256 --clobber
-              gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES"
+              # Перевыпуск: обратно в черновики, старая подпись к новому архиву не подходит.
+              gh release edit "$TAG" --draft=true --title "$TAG" --notes-file "$NOTES" \
+                && { gh release delete-asset "$TAG" SinMdReader.zip.sig -y 2>/dev/null || true; } \
+                && gh release upload "$TAG" artifact/SinMdReader.zip artifact/SinMdReader.zip.sha256 --clobber
             else
               gh release create "$TAG" artifact/SinMdReader.zip artifact/SinMdReader.zip.sha256 \
-                --verify-tag --title "$TAG" --notes-file "$NOTES"
+                --draft --verify-tag --title "$TAG" --notes-file "$NOTES"
             fi && break
-            echo "::warning::GitHub не ответил на публикацию, попытка $attempt из 3" >&2
+            echo "::warning::GitHub не ответил, попытка $attempt из 3" >&2
             if [ "$attempt" = 3 ]; then
-              echo "::error::Не удалось опубликовать релиз $TAG"
+              echo "::error::Не удалось создать черновик релиза $TAG"
               exit 1
             fi
             sleep 30
           done
+          echo "::notice::Черновик $TAG готов. Подпишите и опубликуйте: scripts/sign-release.sh $TAG --confirm"

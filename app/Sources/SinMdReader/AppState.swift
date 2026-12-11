@@ -51,6 +51,19 @@ final class AppState: ObservableObject {
         editor.load(markdown: markdown)
         editor.setMode(mode)
         runSelfCheckIfAsked()
+        startUpdates()
+    }
+
+    private func startUpdates() {
+        let updater = Updater.shared
+        updater.confirmQuit = { [weak self] in self?.confirmLeavingCurrent() ?? true }
+        Updater.confirmUpdatedLaunch()
+        let env = ProcessInfo.processInfo.environment
+        if env["SINMD_UPDATE_NOW"] == "1" {
+            Task { await updater.installLatestNow() }
+        } else if env["SINMD_SELFCHECK"] == nil {
+            Task { await updater.checkIfDue() }
+        }
     }
 
     // MARK: Modes and tools
@@ -175,7 +188,7 @@ final class AppState: ObservableObject {
     // MARK: Helpers
 
     /// Offers to save before the current document is replaced.
-    private func confirmLeavingCurrent() -> Bool {
+    func confirmLeavingCurrent() -> Bool {
         guard isDirty, let file = currentFile else { return true }
         let alert = NSAlert()
         alert.messageText = "Сохранить изменения в «\(file.lastPathComponent)»?"

@@ -106,6 +106,8 @@ extension AppState {
         await pause(1.2)
         expect(toc.count >= 2, "возврат в чтение после правки")
 
+        UpdateChecks.run(expect)
+
         await shoot(name: "read")
         setMode(.wysiwyg)
         await pause(1.0)
