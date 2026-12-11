@@ -6,6 +6,14 @@ struct ContentView: View {
     @EnvironmentObject private var updater: Updater
     @Environment(\.openWindow) private var openWindow
 
+    /// Панель, закрытая перетаскиванием края, становится «скрытой».
+    private var panelShown: Binding<Bool> {
+        Binding(get: { state.panel != .closed },
+                set: { shown in
+                    if !shown { state.panel = .closed } else if state.panel == .closed { state.panel = .open }
+                })
+    }
+
     private var modeSelection: Binding<EditorMode> {
         Binding(get: { state.mode }, set: { state.setMode($0) })
     }
@@ -19,9 +27,14 @@ struct ContentView: View {
         }
         .navigationTitle(state.title)
         .navigationSubtitle(state.subtitle)
-        .inspector(isPresented: $state.showInspector) {
-            InspectorPane()
-                .inspectorColumnWidth(min: 220, ideal: 264, max: 380)
+        .inspector(isPresented: panelShown) {
+            if state.panel == .compact {
+                CompactInspector()
+                    .inspectorColumnWidth(CompactInspector.width)
+            } else {
+                InspectorPane()
+                    .inspectorColumnWidth(min: 220, ideal: 264, max: 380)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -42,8 +55,17 @@ struct ContentView: View {
                     .disabled(!state.isDirty)
                 Button { state.toggleTheme() } label: { Image(systemName: state.dark ? "sun.max" : "moon") }
                     .help("Тема")
-                Button { state.showInspector.toggle() } label: { Image(systemName: "sidebar.trailing") }
-                    .help("Инструменты и содержание (⌘⌥I)")
+                Menu {
+                    Picker("Правая панель", selection: $state.panel) {
+                        ForEach(PanelState.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Image(systemName: state.panel.symbol)
+                } primaryAction: {
+                    state.panel = state.panel.next
+                }
+                .help("Правая панель: \(state.panel.title.lowercased()) (⌘⌥I — следующее состояние)")
             }
         }
         .alert("SinMdReader", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
@@ -166,6 +188,58 @@ let tools: [Tool] = [
     Tool("redo", symbol: "arrow.uturn.forward", help: "Повторить"),
 ]
 
+/// Кнопка инструмента: иконка или короткая подпись, подсветка активного форматирования.
+struct ToolButton: View {
+    @EnvironmentObject private var state: AppState
+    let tool: Tool
+
+    var body: some View {
+        Button { state.run(tool.id) } label: {
+            Group {
+                if let symbol = tool.symbol {
+                    Image(systemName: symbol)
+                } else {
+                    Text(tool.label)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 20)
+        }
+        .buttonStyle(.bordered)
+        .tint(state.activeMarks.contains(tool.id) ? Color.accentColor : nil)
+        .help(tool.help)
+    }
+}
+
+struct TocList: View {
+    @EnvironmentObject private var state: AppState
+    var onPick: () -> Void = {}
+
+    var body: some View {
+        if state.toc.isEmpty {
+            Text("В документе нет заголовков")
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            List(state.toc) { item in
+                Button {
+                    state.goto(item)
+                    onPick()
+                } label: {
+                    Text(item.text)
+                        .lineLimit(1)
+                        .padding(.leading, CGFloat(max(0, item.level - 1)) * 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .font(item.level <= 2 ? .callout : .caption)
+            }
+            .listStyle(.inset)
+        }
+    }
+}
+
 struct InspectorPane: View {
     @EnvironmentObject private var state: AppState
 
@@ -177,21 +251,7 @@ struct InspectorPane: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
-                ForEach(tools) { tool in
-                    Button { state.run(tool.id) } label: {
-                        Group {
-                            if let symbol = tool.symbol {
-                                Image(systemName: symbol)
-                            } else {
-                                Text(tool.label)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(state.activeMarks.contains(tool.id) ? Color.accentColor : nil)
-                    .help(tool.help)
-                }
+                ForEach(tools) { ToolButton(tool: $0) }
             }
             .padding(10)
             .disabled(state.mode == .read)
@@ -203,25 +263,36 @@ struct InspectorPane: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
-            if state.toc.isEmpty {
-                Text("В документе нет заголовков")
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
-                    .padding(12)
-                Spacer()
-            } else {
-                List(state.toc) { item in
-                    Button { state.goto(item) } label: {
-                        Text(item.text)
-                            .lineLimit(1)
-                            .padding(.leading, CGFloat(max(0, item.level - 1)) * 12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    .font(item.level <= 2 ? .callout : .caption)
+            TocList()
+        }
+    }
+}
+
+/// Компактная панель: инструменты одной колонкой иконок, содержание — во всплывающем окне.
+struct CompactInspector: View {
+    static let width: CGFloat = 52
+
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 4) {
+                Button { state.showTocPopover.toggle() } label: {
+                    Image(systemName: "list.bullet.indent").frame(maxWidth: .infinity, minHeight: 20)
                 }
-                .listStyle(.inset)
+                .buttonStyle(.bordered)
+                .help("Содержание")
+                .popover(isPresented: $state.showTocPopover, arrowEdge: .leading) {
+                    TocList { state.showTocPopover = false }
+                        .environmentObject(state)
+                        .frame(width: 260, height: 340)
+                }
+                Divider().padding(.vertical, 4)
+                ForEach(tools) { ToolButton(tool: $0) }
+                    .disabled(state.mode == .read)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
         }
     }
 }

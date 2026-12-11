@@ -74,7 +74,10 @@ struct AppCommands: Commands {
             }
             Divider()
             Button(state.dark ? "Светлая тема" : "Тёмная тема") { state.toggleTheme() }
-            Button("Инструменты и содержание") { state.showInspector.toggle() }
+            Picker("Правая панель", selection: $state.panel) {
+                ForEach(PanelState.allCases) { Text($0.title).tag($0) }
+            }
+            Button("Переключить правую панель") { state.panel = state.panel.next }
                 .keyboardShortcut("i", modifiers: [.command, .option])
         }
     }

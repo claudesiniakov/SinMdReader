@@ -1,6 +1,37 @@
 import SwiftUI
 import AppKit
 
+/// Правая панель: инструменты и содержание целиком, только иконки или ничего.
+enum PanelState: String, CaseIterable, Identifiable {
+    case open, compact, closed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .open: return "Открыта"
+        case .compact: return "Компактная"
+        case .closed: return "Скрыта"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .open: return "sidebar.trailing"
+        case .compact: return "sidebar.squares.trailing"
+        case .closed: return "rectangle"
+        }
+    }
+
+    var next: PanelState {
+        switch self {
+        case .open: return .compact
+        case .compact: return .closed
+        case .closed: return .open
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     static let shared = AppState()
@@ -13,7 +44,11 @@ final class AppState: ObservableObject {
     @Published var mode: EditorMode = .read
     @Published var toc: [TocItem] = []
     @Published var activeMarks: Set<String> = []
-    @Published var showInspector = true
+    /// Содержание во всплывающем окне компактной панели.
+    @Published var showTocPopover = false
+    @Published var panel = PanelState(rawValue: UserDefaults.standard.string(forKey: "rightPanel") ?? "") ?? .open {
+        didSet { UserDefaults.standard.set(panel.rawValue, forKey: "rightPanel") }
+    }
     @Published var dark = false
     @Published var message: String?
 

@@ -120,6 +120,32 @@ extension AppState {
         await pause(1.6)
         await shoot(name: "dark")
 
+        // Правая панель в трёх состояниях: место под редактор растёт от «открыта» к «скрыта».
+        let startPanel = panel
+        expect(PanelState.open.next.next.next == .open, "правая панель: по кругу открыта → компактная → скрыта")
+        var widths: [PanelState: CGFloat] = [:]
+        for state in [PanelState.open, .compact, .closed] {
+            panel = state
+            await pause(1.0)
+            widths[state] = editor.webView.frame.width
+        }
+        let (wide, narrow, none) = (widths[.open] ?? 0, widths[.compact] ?? 0, widths[.closed] ?? 0)
+        expect(wide < narrow && narrow < none,
+               "правая панель: ширина редактора \(Int(wide)) / \(Int(narrow)) / \(Int(none))")
+        expect(abs((none - narrow) - CompactInspector.width) <= 12,
+               "компактная панель ≈\(Int(CompactInspector.width)) pt (получено \(Int(none - narrow)))")
+        panel = .compact
+        setMode(.wysiwyg)
+        await pause(1.0)
+        await shoot(name: "compact")
+        showTocPopover = true
+        await pause(1.0)
+        let popover = NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        expect(popover, "компактная панель: содержание во всплывающем окне")
+        showTocPopover = false
+        await pause(0.6)
+        panel = startPanel
+
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
         let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")
         try? "# Из Finder\n\nТекст.\n".write(to: finderFile, atomically: true, encoding: .utf8)
