@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SinMdReader</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand"><span class="logo">M↓</span> SinMdReader</div>
+        <button class="icon-btn" id="toggleLeft" title="Панель проектов (⌘⇧L)">☰</button>
+        <div class="doc-title" id="docTitle">Нет открытого файла</div>
+        <div class="modes" role="tablist" aria-label="Режим">
+          <button data-mode="read" title="Чтение (⌘1)">Чтение</button>
+          <button data-mode="wysiwyg" title="Визуальный редактор (⌘2)">Редактор</button>
+          <button data-mode="source" title="Исходный Markdown (⌘3)">Markdown</button>
+        </div>
+        <div class="top-actions">
+          <button class="icon-btn" id="themeBtn" title="Тема">◐</button>
+          <button class="btn primary" id="saveBtn" title="Сохранить (⌘S)" disabled>Сохранить</button>
+          <button class="icon-btn" id="toggleRight" title="Панель содержания (⌘⇧R)">☷</button>
+        </div>
+      </header>
+
+      <aside class="sidebar left" id="left">
+        <div class="panel-head">
+          <span>Проекты</span>
+          <div class="panel-actions">
+            <button class="icon-btn small" id="newFileBtn" title="Новый файл в текущем проекте">＋</button>
+            <button class="icon-btn small" id="openFolderBtn" title="Открыть папку">📁</button>
+          </div>
+        </div>
+        <div class="projects" id="projects"></div>
+        <div class="drop-hint">Перетащите .md файлы в окно, чтобы открыть</div>
+      </aside>
+
+      <main class="center" id="center">
+        <div class="editor-scroll" id="editorScroll">
+          <div id="wysiwyg" class="prose"></div>
+        </div>
+        <div id="source" class="source" hidden></div>
+        <div class="empty" id="empty">
+          <div class="empty-logo">M↓</div>
+          <h2>SinMdReader</h2>
+          <p>Выберите файл слева или откройте папку с Markdown-файлами.</p>
+          <button class="btn primary" id="emptyOpen">Открыть папку</button>
+        </div>
+        <footer class="statusbar" id="status"></footer>
+      </main>
+
+      <aside class="sidebar right" id="right">
+        <section class="tools">
+          <div class="panel-head"><span>Инструменты</span></div>
+          <div class="toolgrid" id="tools"></div>
+        </section>
+        <section class="toc">
+          <div class="panel-head"><span>Содержание</span></div>
+          <nav id="toc" class="toc-list"></nav>
+        </section>
+      </aside>
+
+      <input type="file" id="dirInput" webkitdirectory multiple hidden />
+      <div class="toast" id="toast" hidden></div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
