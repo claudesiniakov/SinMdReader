@@ -1,4 +1,4 @@
-// Рисует Resources/AppIcon.png (1024×1024): страница Markdown со стрелкой вниз.
+// Рисует Resources/AppIcon.png (1024×1024): надпись «.md» на синей подложке.
 // Запуск: swift scripts/make-icon.swift Resources/AppIcon.png
 import AppKit
 
@@ -21,18 +21,23 @@ NSGradient(starting: NSColor(srgbRed: 0.33, green: 0.47, blue: 0.98, alpha: 1),
            ending: NSColor(srgbRed: 0.13, green: 0.25, blue: 0.78, alpha: 1))?
     .draw(in: plate, angle: -90)
 
-// Знак Markdown: «M» и стрелка вниз.
-let mark = "M↓" as NSString
-let font = NSFont.systemFont(ofSize: 430, weight: .bold)
-let attributes: [NSAttributedString.Key: Any] = [
-    .font: font,
-    .foregroundColor: NSColor.white,
-]
-let size = mark.size(withAttributes: attributes)
-mark.draw(
-    at: NSPoint(x: (side - size.width) / 2, y: (side - size.height) / 2 - 20),
-    withAttributes: attributes
-)
+// Надпись «.md»: кегль подбирается по ширине, центр — по реальным контурам букв,
+// а не по строке, иначе точка и выносные элементы сдвигают надпись.
+let mark = ".md"
+let base = NSFont.systemFont(ofSize: 100, weight: .heavy)
+let rounded = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 100) } ?? base
+func line(_ size: CGFloat) -> CTLine {
+    let font = NSFont(descriptor: rounded.fontDescriptor, size: size) ?? rounded
+    let text = NSAttributedString(string: mark, attributes: [.font: font, .foregroundColor: NSColor.white, .kern: -size * 0.02])
+    return CTLineCreateWithAttributedString(text)
+}
+let target = (side - inset * 2) * 0.74
+let probe = CTLineGetImageBounds(line(100), context.cgContext)
+let text = line(100 * target / probe.width)
+let bounds = CTLineGetImageBounds(text, context.cgContext)
+context.cgContext.textPosition = CGPoint(x: (side - bounds.width) / 2 - bounds.minX,
+                                         y: (side - bounds.height) / 2 - bounds.minY)
+CTLineDraw(text, context.cgContext)
 image.unlockFocus()
 
 guard let tiff = image.tiffRepresentation,
