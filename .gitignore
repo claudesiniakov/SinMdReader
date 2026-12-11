@@ -1,8 +1,9 @@
 node_modules
 dist
 .DS_Store
-app/.build
+/build
 app/build
+app/.build
 app/Resources/web
 app/Resources/diagrams.cjs
 app/Resources/diagrams-LICENSE.txt

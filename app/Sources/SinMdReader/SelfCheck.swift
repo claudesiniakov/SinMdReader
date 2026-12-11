@@ -10,8 +10,10 @@ extension AppState {
         Task { await selfCheck() }
     }
 
+    /// SINMD_CHECK_PACE stretches every wait: a CI runner is slower than a desk.
     private func pause(_ seconds: Double) async {
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        let pace = Double(ProcessInfo.processInfo.environment["SINMD_CHECK_PACE"] ?? "") ?? 1
+        try? await Task.sleep(nanoseconds: UInt64(seconds * max(1, pace) * 1_000_000_000))
     }
 
     /// The window drawn into a file: screen recording is not needed, and the
