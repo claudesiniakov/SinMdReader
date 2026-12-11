@@ -1,6 +1,29 @@
 import SwiftUI
 import AppKit
 
+/// Тема: как в системе (по умолчанию) или выбранная вручную — для окна и документа сразу.
+enum ThemeChoice: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Как в системе"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        }
+    }
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// Правая панель: инструменты и содержание целиком, только иконки или ничего.
 enum PanelState: String, CaseIterable, Identifiable {
     case open, compact, closed
@@ -49,7 +72,15 @@ final class AppState: ObservableObject {
     @Published var panel = PanelState(rawValue: UserDefaults.standard.string(forKey: "rightPanel") ?? "") ?? .open {
         didSet { UserDefaults.standard.set(panel.rawValue, forKey: "rightPanel") }
     }
-    @Published var dark = false
+    /// Итоговая тема окна и документа; меняется только через `theme` и системное оформление.
+    @Published private(set) var dark = false
+    @Published var theme = ThemeChoice(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .system {
+        didSet {
+            UserDefaults.standard.set(theme.rawValue, forKey: "theme")
+            applyTheme()
+        }
+    }
+    private var appearanceObservation: NSKeyValueObservation?
     @Published var message: String?
 
     let editor: WebEditor
@@ -79,12 +110,9 @@ final class AppState: ObservableObject {
             guard url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" else { return }
             NSWorkspace.shared.open(url)
         }
-        if let app = NSApp {
-            dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        }
         markdown = Demo.document
         savedMarkdown = markdown
-        editor.setTheme(dark: dark)
+        applyTheme()
         editor.load(markdown: markdown)
         editor.setMode(mode)
         runSelfCheckIfAsked()
@@ -122,10 +150,34 @@ final class AppState: ObservableObject {
         editor.goto(heading: item.id)
     }
 
+    /// Кнопка темы: переключает на противоположную видимой и запоминает выбор.
     func toggleTheme() {
-        dark.toggle()
-        editor.setTheme(dark: dark)
+        theme = dark ? .light : .dark
     }
+
+    /// Ставит тему окну и документу. До окончания запуска оформление системы ещё не известно,
+    /// поэтому тема уточняется по наблюдению за `effectiveAppearance`.
+    func applyTheme() {
+        guard let app = NSApp else { return }
+        app.appearance = theme.appearance
+        syncDark(with: app.effectiveAppearance)
+        if appearanceObservation == nil {
+            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] app, _ in
+                let appearance = app.effectiveAppearance
+                Task { @MainActor in self?.syncDark(with: appearance) }
+            }
+        }
+    }
+
+    private func syncDark(with appearance: NSAppearance) {
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if isDark != dark || !themeSent {
+            dark = isDark
+            themeSent = true
+            editor.setTheme(dark: isDark)
+        }
+    }
+    private var themeSent = false
 
     // MARK: Files
 

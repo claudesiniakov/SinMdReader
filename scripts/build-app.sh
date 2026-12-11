@@ -85,9 +85,15 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Подпись — scripts/sign-app.sh: ad hoc по умолчанию, постоянным сертификатом при SIGN_IDENTITY.
-./scripts/sign-app.sh "$APP"
-
-ditto -c -k --keepParent "$APP" build/SinMdReader.zip
+# Подписываем и упаковываем во временной папке: если репозиторий лежит в синхронизируемой
+# папке (iCloud «Документы»), File Provider снова вешает на бандл FinderInfo, и codesign падает.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+ditto "$APP" "$STAGE/SinMdReader.app"
+./scripts/sign-app.sh "$STAGE/SinMdReader.app"
+ditto -c -k --keepParent "$STAGE/SinMdReader.app" build/SinMdReader.zip
+rm -rf "$APP"
+ditto "$STAGE/SinMdReader.app" "$APP"
 # Контрольная сумма: по ней проверяют скачанный архив.
 (cd build && shasum -a 256 SinMdReader.zip > SinMdReader.zip.sha256)
 echo "Готово: $APP и build/SinMdReader.zip (версия $VERSION, сборка $BUILD_NUMBER)"

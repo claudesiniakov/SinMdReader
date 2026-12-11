@@ -53,8 +53,17 @@ struct ContentView: View {
                 Button { state.save() } label: { Image(systemName: "arrow.down.document") }
                     .help("Сохранить (⌘S)")
                     .disabled(!state.isDirty)
-                Button { state.toggleTheme() } label: { Image(systemName: state.dark ? "sun.max" : "moon") }
-                    .help("Тема")
+                Menu {
+                    Picker("Тема", selection: $state.theme) {
+                        ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Image(systemName: state.dark ? "sun.max" : "moon")
+                } primaryAction: {
+                    state.toggleTheme()
+                }
+                .help("Тема: \(state.theme.title.lowercased())")
                 Menu {
                     Picker("Правая панель", selection: $state.panel) {
                         ForEach(PanelState.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }

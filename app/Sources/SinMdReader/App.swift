@@ -10,6 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in AppState.shared.applyTheme() }
+    }
+
     /// С одной сценой Window закрытие окна завершало бы приложение; оно остаётся работать,
     /// а окно открывается снова из Dock или при открытии файла.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -73,7 +77,9 @@ struct AppCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
             }
             Divider()
-            Button(state.dark ? "Светлая тема" : "Тёмная тема") { state.toggleTheme() }
+            Picker("Тема", selection: $state.theme) {
+                ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
+            }
             Picker("Правая панель", selection: $state.panel) {
                 ForEach(PanelState.allCases) { Text($0.title).tag($0) }
             }

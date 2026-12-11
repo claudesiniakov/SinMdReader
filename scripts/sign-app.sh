@@ -10,6 +10,8 @@ if [ "${REQUIRE_IDENTITY:-0}" = "1" ] && [ "$IDENTITY" = "-" ]; then
   exit 1
 fi
 
+# codesign отвергает FinderInfo и прочие атрибуты Finder на файлах бандла.
+xattr -cr "$APP"
 codesign --force --deep --sign "$IDENTITY" "$APP"
 codesign --verify --strict --deep "$APP"
 echo "Подписано: $APP ($([ "$IDENTITY" = "-" ] && echo "ad hoc" || echo "сертификат"))"

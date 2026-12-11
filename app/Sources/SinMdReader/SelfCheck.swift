@@ -53,6 +53,38 @@ extension AppState {
         }
 
         await pause(2.5)
+
+        // Тема: по умолчанию как в системе — и окно, и страница; ручной выбор меняет оба.
+        let startTheme = theme
+        func pageTheme() async -> String {
+            await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("document.documentElement.dataset.theme || ''") { value, _ in
+                    continuation.resume(returning: value as? String ?? "")
+                }
+            }
+        }
+        func windowDark() -> Bool {
+            let window = NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+            return window?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
+        let systemDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+        let systemName = systemDark ? "dark" : "light"
+        theme = .system
+        await pause(0.6)
+        var page = await pageTheme()
+        expect(dark == systemDark && windowDark() == systemDark && page == systemName,
+               "тема как в системе (\(systemName)): окно \(windowDark() ? "dark" : "light"), страница \(page)")
+        theme = systemDark ? .light : .dark
+        await pause(0.6)
+        page = await pageTheme()
+        expect(dark != systemDark && windowDark() == dark && page == (dark ? "dark" : "light"),
+               "ручная тема меняет окно и страницу: окно \(windowDark() ? "dark" : "light"), страница \(page)")
+        theme = .system
+        await pause(0.6)
+        page = await pageTheme()
+        expect(dark == systemDark && windowDark() == systemDark && page == systemName,
+               "возврат к теме системы: страница \(page)")
+
         expect(toc.count == 6, "демо-документ: 6 заголовков (получено \(toc.count))")
         expect(!isDirty, "демо-документ не помечен изменённым")
 
@@ -162,6 +194,8 @@ extension AppState {
         expect(closed && windows == 1, "файл из Finder при закрытом окне открывает одно окно (окон \(windows))")
         expect(currentFile == finderFile && toc.map(\.text) == ["Из Finder"], "файл из Finder показан: \(toc.map(\.text))")
         try? FileManager.default.removeItem(at: finderFile)
+
+        theme = startTheme
 
         NSLog("check: итог — %@", failures.isEmpty ? "все проверки пройдены" : "провалов: \(failures.count): \(failures.joined(separator: "; "))")
         try? FileManager.default.removeItem(at: dir)

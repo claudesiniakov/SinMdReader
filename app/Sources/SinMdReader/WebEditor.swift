@@ -76,7 +76,10 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     func run(command: String) { call("sinmd.command(\(jsString(command)))") }
     func setLink(_ href: String) { call("sinmd.link(\(jsString(href)))") }
     func goto(heading index: Int) { call("sinmd.goto(\(index))") }
-    func setTheme(dark: Bool) { call("sinmd.setTheme(\(jsString(dark ? "dark" : "light")))") }
+    func setTheme(dark: Bool) {
+        if logging { NSLog("bridge: theme %@", dark ? "dark" : "light") }
+        call("sinmd.setTheme(\(jsString(dark ? "dark" : "light")))")
+    }
 
     // MARK: Messages from the page
 
