@@ -45,6 +45,22 @@ extension AppState {
         NSLog("shot: %@ %.0fx%.0f", url.path, image.size.width, image.size.height)
     }
 
+    private func mainWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.canBecomeMain && $0.title != "" && !$0.title.contains("Настройки") }
+            ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+    }
+
+    private func shootWindow(_ window: NSWindow, name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["SINMD_SHOTS"],
+              let view = window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+        try? png.write(to: url)
+        NSLog("shot: %@ %.0fx%.0f", url.path, view.bounds.width, view.bounds.height)
+    }
+
     private func selfCheck() async {
         var failures: [String] = []
         func expect(_ condition: Bool, _ what: String) {
@@ -176,6 +192,24 @@ extension AppState {
         expect(popover, "компактная панель: содержание во всплывающем окне")
         showTocPopover = false
         await pause(0.6)
+        // Кнопка «Настройки» внизу панели — в открытом и компактном виде — открывает окно настроек.
+        message = nil
+        for state in [PanelState.open, .compact] {
+            panel = state
+            await pause(0.8)
+            // То же действие, что у кнопки: щелчок без VoiceOver по SwiftUI-кнопке не нажать.
+            showSettings()
+            await pause(1.0)
+            let settings = NSApp.windows.first { $0.isVisible && $0 !== mainWindow() && $0.title.contains("Настройки") }
+            NSLog("check-debug: окна %@", NSApp.windows.filter(\.isVisible).map { "«\($0.title)»" }.joined(separator: ", "))
+            expect(openSettingsAction != nil && settings != nil, "«Настройки» (\(state.title.lowercased()) панель) открывают окно настроек")
+            if state == .open, let settings { shootWindow(settings, name: "settings") }
+            settings?.performClose(nil)
+            await pause(0.6)
+        }
+        panel = .open
+        await pause(0.8)
+        await shoot(name: "panel-settings")
         panel = startPanel
 
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.

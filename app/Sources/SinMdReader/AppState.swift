@@ -86,6 +86,10 @@ final class AppState: ObservableObject {
     let editor: WebEditor
     /// Открывает главное окно, если его закрыли; задаётся окном при появлении.
     var reopenWindow: (() -> Void)?
+    /// Открывает окно настроек (системное действие SwiftUI); задаётся окном при появлении.
+    var openSettingsAction: (() -> Void)?
+
+    func showSettings() { openSettingsAction?() }
 
     var isDirty: Bool { currentFile != nil && markdown != savedMarkdown }
     var title: String { currentFile?.lastPathComponent ?? "Добро пожаловать" }

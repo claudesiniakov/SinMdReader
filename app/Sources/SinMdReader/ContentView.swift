@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var updater: Updater
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     /// Панель, закрытая перетаскиванием края, становится «скрытой».
     private var panelShown: Binding<Bool> {
@@ -83,7 +84,10 @@ struct ContentView: View {
             Text(state.message ?? "")
         }
         .sheet(isPresented: $updater.showSheet) { UpdateSheet(updater: updater) }
-        .onAppear { state.reopenWindow = { openWindow(id: "main") } }
+        .onAppear {
+            state.reopenWindow = { openWindow(id: "main") }
+            state.openSettingsAction = { openSettings() }
+        }
     }
 }
 
@@ -273,6 +277,10 @@ struct InspectorPane: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
             TocList()
+
+            Divider()
+            SettingsButton()
+                .padding(10)
         }
     }
 }
@@ -284,6 +292,15 @@ struct CompactInspector: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
+        VStack(spacing: 0) {
+            toolColumn
+            Divider()
+            SettingsButton(compact: true)
+                .padding(8)
+        }
+    }
+
+    private var toolColumn: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
                 Button { state.showTocPopover.toggle() } label: {

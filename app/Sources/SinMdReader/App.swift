@@ -45,6 +45,10 @@ struct SinMdReaderApp: App {
         .commands {
             AppCommands(state: state, updater: updater)
         }
+
+        Settings {
+            SettingsView(state: state, updater: updater)
+        }
     }
 }
 
