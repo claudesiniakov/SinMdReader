@@ -1,0 +1,209 @@
+import SwiftUI
+import AppKit
+
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    @Published var projects: [Project] = []
+    @Published var selected: URL?
+    @Published var currentFile: URL?
+    @Published var markdown = ""
+    @Published var savedMarkdown = ""
+    @Published var mode: EditorMode = .read
+    @Published var toc: [TocItem] = []
+    @Published var activeMarks: Set<String> = []
+    @Published var showInspector = true
+    @Published var dark = false
+    @Published var message: String?
+
+    let editor: WebEditor
+
+    var isDirty: Bool { currentFile != nil && markdown != savedMarkdown }
+    var title: String { currentFile?.lastPathComponent ?? "Добро пожаловать" }
+
+    var subtitle: String {
+        guard let file = currentFile else { return "демо-документ" }
+        let folder = projects.first { file.path.hasPrefix($0.id.path) }
+        let shown = folder.map { file.path.replacingOccurrences(of: $0.id.deletingLastPathComponent().path + "/", with: "") }
+        return (shown ?? file.path) + (isDirty ? " • не сохранено" : "")
+    }
+
+    var words: Int {
+        markdown.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count
+    }
+
+    private init() {
+        editor = WebEditor()
+        editor.onChange = { [weak self] markdown in self?.markdown = markdown }
+        editor.onToc = { [weak self] items in self?.toc = items }
+        editor.onMarks = { [weak self] marks in self?.activeMarks = marks }
+        editor.onLink = { url in
+            guard url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" else { return }
+            NSWorkspace.shared.open(url)
+        }
+        if let app = NSApp {
+            dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
+        markdown = Demo.document
+        savedMarkdown = markdown
+        editor.setTheme(dark: dark)
+        editor.load(markdown: markdown)
+        editor.setMode(mode)
+        runSelfCheckIfAsked()
+    }
+
+    // MARK: Modes and tools
+
+    func setMode(_ newMode: EditorMode) {
+        mode = newMode
+        editor.setMode(newMode)
+    }
+
+    func run(_ command: String) {
+        if command == "link" {
+            if let href = ask(title: "Адрес ссылки", value: "https://") { editor.setLink(href) }
+            return
+        }
+        editor.run(command: command)
+    }
+
+    func goto(_ item: TocItem) {
+        editor.goto(heading: item.id)
+    }
+
+    func toggleTheme() {
+        dark.toggle()
+        editor.setTheme(dark: dark)
+    }
+
+    // MARK: Files
+
+    func openFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Открыть"
+        panel.message = "Выберите папку с Markdown-файлами"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let project = Files.project(at: url)
+        projects.removeAll { $0.id == project.id }
+        projects.append(project)
+        if (project.root.children ?? []).isEmpty {
+            message = "В папке нет Markdown-файлов"
+        } else if let first = Files.firstFile(in: project.root) {
+            open(first)
+        }
+    }
+
+    func openIfFile(_ url: URL) {
+        selected = url
+        guard Files.isMarkdown(url) else { return }
+        open(url)
+    }
+
+    func open(_ url: URL) {
+        guard url != currentFile else { return }
+        guard confirmLeavingCurrent() else { return }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            currentFile = url
+            selected = url
+            markdown = text
+            savedMarkdown = text
+            editor.load(markdown: text)
+        } catch {
+            message = "Не удалось открыть файл: \(error.localizedDescription)"
+        }
+    }
+
+    func save() {
+        guard let url = currentFile else {
+            saveAs()
+            return
+        }
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            savedMarkdown = markdown
+            message = "Сохранено"
+        } catch {
+            message = "Ошибка сохранения: \(error.localizedDescription)"
+        }
+    }
+
+    func saveAs() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = currentFile?.lastPathComponent ?? "Без названия.md"
+        panel.directoryURL = projects.last?.id
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+        if url.pathExtension.isEmpty { url = url.appendingPathExtension("md") }
+        do {
+            try markdown.write(to: url, atomically: true, encoding: .utf8)
+            currentFile = url
+            selected = url
+            savedMarkdown = markdown
+            refresh()
+            message = "Сохранено"
+        } catch {
+            message = "Ошибка сохранения: \(error.localizedDescription)"
+        }
+    }
+
+    func newFile() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Без названия.md"
+        panel.directoryURL = currentFile?.deletingLastPathComponent() ?? projects.last?.id
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+        if url.pathExtension.isEmpty { url = url.appendingPathExtension("md") }
+        let name = url.deletingPathExtension().lastPathComponent
+        do {
+            try "# \(name)\n\n".write(to: url, atomically: true, encoding: .utf8)
+            currentFile = nil
+            refresh()
+            open(url)
+            setMode(.wysiwyg)
+        } catch {
+            message = "Не удалось создать файл: \(error.localizedDescription)"
+        }
+    }
+
+    func refresh() {
+        projects = projects.map { Files.project(at: $0.id) }
+    }
+
+    // MARK: Helpers
+
+    /// Offers to save before the current document is replaced.
+    private func confirmLeavingCurrent() -> Bool {
+        guard isDirty, let file = currentFile else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Сохранить изменения в «\(file.lastPathComponent)»?"
+        alert.informativeText = "Если не сохранить, правки будут потеряны."
+        alert.addButton(withTitle: "Сохранить")
+        alert.addButton(withTitle: "Не сохранять")
+        alert.addButton(withTitle: "Отмена")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            save()
+            return true
+        case .alertSecondButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func ask(title: String, value: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "ОК")
+        alert.addButton(withTitle: "Отмена")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = value
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+}

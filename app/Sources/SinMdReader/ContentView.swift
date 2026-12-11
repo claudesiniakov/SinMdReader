@@ -1,0 +1,214 @@
+import SwiftUI
+import WebKit
+
+struct ContentView: View {
+    @EnvironmentObject private var state: AppState
+
+    private var modeSelection: Binding<EditorMode> {
+        Binding(get: { state.mode }, set: { state.setMode($0) })
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 190, ideal: 240, max: 360)
+        } detail: {
+            EditorPane()
+        }
+        .navigationTitle(state.title)
+        .navigationSubtitle(state.subtitle)
+        .inspector(isPresented: $state.showInspector) {
+            InspectorPane()
+                .inspectorColumnWidth(min: 220, ideal: 264, max: 380)
+        }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { state.openFolder() } label: { Image(systemName: "folder") }
+                    .help("Открыть папку (⌘O)")
+            }
+            ToolbarItem(placement: .principal) {
+                Picker("Режим", selection: modeSelection) {
+                    ForEach(EditorMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 270)
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { state.save() } label: { Image(systemName: "arrow.down.document") }
+                    .help("Сохранить (⌘S)")
+                    .disabled(!state.isDirty)
+                Button { state.toggleTheme() } label: { Image(systemName: state.dark ? "sun.max" : "moon") }
+                    .help("Тема")
+                Button { state.showInspector.toggle() } label: { Image(systemName: "sidebar.trailing") }
+                    .help("Инструменты и содержание (⌘⌥I)")
+            }
+        }
+        .alert("SinMdReader", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
+            Button("ОК") { state.message = nil }
+        } message: {
+            Text(state.message ?? "")
+        }
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject private var state: AppState
+
+    private var selection: Binding<URL?> {
+        Binding(get: { state.selected }, set: { if let url = $0 { state.openIfFile(url) } })
+    }
+
+    var body: some View {
+        List(selection: selection) {
+            if state.projects.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Папка не открыта").foregroundStyle(.secondary)
+                    Button("Открыть папку…") { state.openFolder() }
+                }
+                .padding(.vertical, 6)
+            }
+            ForEach(state.projects) { project in
+                Section(project.name) {
+                    OutlineGroup(project.root.children ?? [], children: \.children) { node in
+                        Label {
+                            Text(node.isDirectory ? node.name : node.id.deletingPathExtension().lastPathComponent)
+                        } icon: {
+                            Image(systemName: node.isDirectory ? "folder" : "text.document")
+                        }
+                        .tag(node.id)
+                        .help(node.id.path)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+}
+
+struct EditorPane: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(spacing: 0) {
+            EditorWebView(editor: state.editor)
+            Divider()
+            HStack(spacing: 14) {
+                Text("\(state.words) слов")
+                Text("\(state.markdown.count) символов")
+                Text("≈ \(max(1, state.words / 200)) мин чтения")
+                Text(state.mode.title)
+                Spacer()
+                if state.isDirty { Label("не сохранено", systemImage: "circle.fill").labelStyle(.titleAndIcon) }
+                Text(state.currentFile == nil ? "демо" : "UTF-8 · Markdown")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 24)
+        }
+    }
+}
+
+struct EditorWebView: NSViewRepresentable {
+    let editor: WebEditor
+
+    func makeNSView(context: Context) -> WKWebView { editor.webView }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+}
+
+struct Tool: Identifiable {
+    let id: String
+    let label: String
+    let symbol: String?
+    let help: String
+
+    init(_ id: String, label: String = "", symbol: String? = nil, help: String) {
+        self.id = id
+        self.label = label
+        self.symbol = symbol
+        self.help = help
+    }
+}
+
+let tools: [Tool] = [
+    Tool("h1", label: "H1", help: "Заголовок 1"),
+    Tool("h2", label: "H2", help: "Заголовок 2"),
+    Tool("h3", label: "H3", help: "Заголовок 3"),
+    Tool("p", label: "¶", help: "Обычный текст"),
+    Tool("bold", symbol: "bold", help: "Жирный"),
+    Tool("italic", symbol: "italic", help: "Курсив"),
+    Tool("strike", symbol: "strikethrough", help: "Зачёркнутый"),
+    Tool("code", symbol: "chevron.left.forwardslash.chevron.right", help: "Код в строке"),
+    Tool("link", symbol: "link", help: "Ссылка"),
+    Tool("quote", symbol: "text.quote", help: "Цитата"),
+    Tool("ul", symbol: "list.bullet", help: "Маркированный список"),
+    Tool("ol", symbol: "list.number", help: "Нумерованный список"),
+    Tool("task", symbol: "checklist", help: "Список задач"),
+    Tool("codeblock", symbol: "curlybraces", help: "Блок кода"),
+    Tool("table", symbol: "tablecells", help: "Таблица"),
+    Tool("diagram", symbol: "point.3.connected.trianglepath.dotted", help: "Диаграмма Mermaid"),
+    Tool("hr", symbol: "minus", help: "Разделитель"),
+    Tool("undo", symbol: "arrow.uturn.backward", help: "Отменить"),
+    Tool("redo", symbol: "arrow.uturn.forward", help: "Повторить"),
+]
+
+struct InspectorPane: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Инструменты")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
+                ForEach(tools) { tool in
+                    Button { state.run(tool.id) } label: {
+                        Group {
+                            if let symbol = tool.symbol {
+                                Image(systemName: symbol)
+                            } else {
+                                Text(tool.label)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 20)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(state.activeMarks.contains(tool.id) ? Color.accentColor : nil)
+                    .help(tool.help)
+                }
+            }
+            .padding(10)
+            .disabled(state.mode == .read)
+
+            Divider()
+
+            Text("Содержание")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+            if state.toc.isEmpty {
+                Text("В документе нет заголовков")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .padding(12)
+                Spacer()
+            } else {
+                List(state.toc) { item in
+                    Button { state.goto(item) } label: {
+                        Text(item.text)
+                            .lineLimit(1)
+                            .padding(.leading, CGFloat(max(0, item.level - 1)) * 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .font(item.level <= 2 ? .callout : .caption)
+                }
+                .listStyle(.inset)
+            }
+        }
+    }
+}

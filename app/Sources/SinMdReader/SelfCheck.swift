@@ -1,0 +1,123 @@
+import SwiftUI
+import AppKit
+import WebKit
+
+/// SINMD_SELFCHECK=1 drives the real app through the bridge and prints what it
+/// saw, so a build can be checked without clicking.
+extension AppState {
+    func runSelfCheckIfAsked() {
+        guard ProcessInfo.processInfo.environment["SINMD_SELFCHECK"] == "1" else { return }
+        Task { await selfCheck() }
+    }
+
+    private func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    /// The window drawn into a file: screen recording is not needed, and the
+    /// out-of-process web view is snapshotted separately and pasted in.
+    private func shoot(name: String) async {
+        guard let dir = ProcessInfo.processInfo.environment["SINMD_SHOTS"] else { return }
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+              let view = window.contentView else { return }
+        let page: NSImage? = await withCheckedContinuation { continuation in
+            let config = WKSnapshotConfiguration()
+            config.afterScreenUpdates = true
+            editor.webView.takeSnapshot(with: config) { image, _ in continuation.resume(returning: image) }
+        }
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(rep)
+        if let page {
+            let frame = editor.webView.convert(editor.webView.bounds, to: view)
+            image.lockFocus()
+            page.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
+            image.unlockFocus()
+        }
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+        try? png.write(to: url)
+        NSLog("shot: %@ %.0fx%.0f", url.path, image.size.width, image.size.height)
+    }
+
+    private func selfCheck() async {
+        var failures: [String] = []
+        func expect(_ condition: Bool, _ what: String) {
+            NSLog("check: %@ — %@", condition ? "ок" : "ПРОВАЛ", what)
+            if !condition { failures.append(what) }
+        }
+
+        await pause(2.5)
+        expect(toc.count == 6, "демо-документ: 6 заголовков (получено \(toc.count))")
+        expect(!isDirty, "демо-документ не помечен изменённым")
+
+        // A folder with one file, opened as a project.
+        let dir = URL(fileURLWithPath: "/tmp/sinmd-check", isDirectory: true)
+        let file = dir.appendingPathComponent("Проверка.md")
+        let original = "# Проверка\n\nПервый абзац.\n\n## Второй раздел\n\n```mermaid\nflowchart LR\n  A[Старт] --> B[Финиш]\n```\n"
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? original.write(to: file, atomically: true, encoding: .utf8)
+        projects = [Files.project(at: dir)]
+        open(file)
+        await pause(1.2)
+        expect(currentFile == file, "файл открыт")
+        expect(markdown == original, "текст файла прочитан без изменений")
+        expect(!isDirty, "сразу после открытия файл не изменён")
+        expect(toc.map(\.text) == ["Проверка", "Второй раздел"], "содержание файла: \(toc.map(\.text))")
+
+        // Reading mode: the diagram is drawn by the app.
+        setMode(.read)
+        await pause(1.5)
+        expect(toc.count == 2, "в режиме чтения содержание сохранилось")
+        expect(!isDirty, "чтение не меняет документ")
+
+        // Visual editing, then saving to disk.
+        setMode(.wysiwyg)
+        await pause(0.8)
+        editor.webView.evaluateJavaScript("sinmd.insert('\\n\\nДобавленный абзац.')", completionHandler: nil)
+        await pause(1.0)
+        expect(isDirty, "после правки документ помечен изменённым")
+        expect(markdown.contains("Добавленный абзац"), "правка попала в markdown")
+        save()
+        await pause(0.5)
+        let onDisk = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        expect(onDisk.contains("Добавленный абзац"), "сохранённый файл содержит правку")
+        expect(!isDirty, "после сохранения пометка снята")
+        expect(onDisk.contains("```mermaid"), "блок диаграммы уцелел при сохранении")
+
+        // Markdown mode and a toolbar command there.
+        setMode(.source)
+        await pause(0.8)
+        expect(toc.count == 2, "в режиме Markdown содержание построено")
+        run("h2")
+        await pause(0.8)
+        expect(markdown != onDisk, "кнопка «H2» изменила исходный текст")
+        expect(isDirty, "команда в режиме Markdown помечает изменения")
+
+        // Jumping to a heading must not break anything.
+        if let second = toc.last { goto(second) }
+        await pause(0.5)
+        setMode(.read)
+        await pause(1.2)
+        expect(toc.count >= 2, "возврат в чтение после правки")
+
+        await shoot(name: "read")
+        setMode(.wysiwyg)
+        await pause(1.0)
+        await shoot(name: "wysiwyg")
+        setMode(.source)
+        await pause(1.0)
+        await shoot(name: "source")
+        toggleTheme()
+        setMode(.read)
+        await pause(1.6)
+        await shoot(name: "dark")
+
+        NSLog("check: итог — %@", failures.isEmpty ? "все проверки пройдены" : "провалов: \(failures.count): \(failures.joined(separator: "; "))")
+        try? FileManager.default.removeItem(at: dir)
+        exit(failures.isEmpty ? 0 : 1)
+    }
+}
