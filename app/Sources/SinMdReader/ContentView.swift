@@ -4,6 +4,7 @@ import WebKit
 struct ContentView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var updater: Updater
+    @Environment(\.openWindow) private var openWindow
 
     private var modeSelection: Binding<EditorMode> {
         Binding(get: { state.mode }, set: { state.setMode($0) })
@@ -51,6 +52,7 @@ struct ContentView: View {
             Text(state.message ?? "")
         }
         .sheet(isPresented: $updater.showSheet) { UpdateSheet(updater: updater) }
+        .onAppear { state.reopenWindow = { openWindow(id: "main") } }
     }
 }
 

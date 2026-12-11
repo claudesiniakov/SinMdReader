@@ -18,6 +18,8 @@ final class AppState: ObservableObject {
     @Published var message: String?
 
     let editor: WebEditor
+    /// Открывает главное окно, если его закрыли; задаётся окном при появлении.
+    var reopenWindow: (() -> Void)?
 
     var isDirty: Bool { currentFile != nil && markdown != savedMarkdown }
     var title: String { currentFile?.lastPathComponent ?? "Добро пожаловать" }
@@ -114,6 +116,18 @@ final class AppState: ObservableObject {
         selected = url
         guard Files.isMarkdown(url) else { return }
         open(url)
+    }
+
+    func openFromFinder(_ url: URL) {
+        open(url)
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { reopenWindow?() }
+        NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["SINMD_LOG"] == "1" {
+            NSLog("open: %@", url.path)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                NSLog("open: окон %d", NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }.count)
+            }
+        }
     }
 
     func open(_ url: URL) {

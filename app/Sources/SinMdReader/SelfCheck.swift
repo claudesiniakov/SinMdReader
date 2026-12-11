@@ -120,6 +120,23 @@ extension AppState {
         await pause(1.6)
         await shoot(name: "dark")
 
+        // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
+        let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")
+        try? "# Из Finder\n\nТекст.\n".write(to: finderFile, atomically: true, encoding: .utf8)
+        if isDirty { savedMarkdown = markdown }
+        // Окно с открытым сообщением («Сохранено») не закрывается.
+        message = nil
+        await pause(0.8)
+        NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.performClose(nil)
+        await pause(0.8)
+        let closed = !NSApp.windows.contains { $0.isVisible && $0.canBecomeMain }
+        AppDelegate().application(NSApp, open: [finderFile])
+        await pause(2.0)
+        let windows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }.count
+        expect(closed && windows == 1, "файл из Finder при закрытом окне открывает одно окно (окон \(windows))")
+        expect(currentFile == finderFile && toc.map(\.text) == ["Из Finder"], "файл из Finder показан: \(toc.map(\.text))")
+        try? FileManager.default.removeItem(at: finderFile)
+
         NSLog("check: итог — %@", failures.isEmpty ? "все проверки пройдены" : "провалов: \(failures.count): \(failures.joined(separator: "; "))")
         try? FileManager.default.removeItem(at: dir)
         exit(failures.isEmpty ? 0 : 1)

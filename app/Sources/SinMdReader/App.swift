@@ -1,12 +1,37 @@
 import SwiftUI
 
+/// Файлы из Finder (двойной щелчок, «Открыть с помощью», перетаскивание на иконку в Dock)
+/// приходят событием «открыть документ», а не через окно SwiftUI.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first(where: \.isFileURL) else { return }
+        Task { @MainActor in
+            AppState.shared.openFromFinder(url)
+        }
+    }
+
+    /// С одной сценой Window закрытие окна завершало бы приложение; оно остаётся работать,
+    /// а окно открывается снова из Dock или при открытии файла.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @MainActor
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Обновление уже спросило о несохранённых правках перед установкой.
+        if case .installing = Updater.shared.state { return .terminateNow }
+        return AppState.shared.confirmLeavingCurrent() ? .terminateNow : .terminateCancel
+    }
+}
+
 @main
 struct SinMdReaderApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var state = AppState.shared
     @StateObject private var updater = Updater.shared
 
     var body: some Scene {
-        WindowGroup {
+        // Одно окно: документ и редактор у приложения одни, а WindowGroup на каждый файл
+        // из Finder открывал бы новое окно с тем же веб-редактором.
+        Window("SinMdReader", id: "main") {
             ContentView()
                 .environmentObject(state)
                 .environmentObject(updater)
