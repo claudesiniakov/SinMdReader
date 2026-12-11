@@ -71,7 +71,7 @@ jobs:
             exit 1
           fi
           # Снимки окна должны быть непустыми: у чёрного или одноцветного PNG единицы килобайт.
-          for shot in read wysiwyg source dark compact; do
+          for shot in read wysiwyg source dark compact tabs; do
             file="build/shots/$shot.png"
             if [ ! -s "$file" ]; then
               echo "::error::Нет снимка $shot"

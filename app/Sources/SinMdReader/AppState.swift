@@ -55,15 +55,27 @@ enum PanelState: String, CaseIterable, Identifiable {
     }
 }
 
+/// Открытый документ. Вкладки хранят текст в памяти, поэтому переключение между ними
+/// не теряет несохранённые правки; редактор (один веб-вид) показывает активную вкладку.
+struct DocumentTab: Identifiable {
+    let id: UUID
+    /// nil — демо-документ, файла на диске нет.
+    var file: URL?
+    var markdown: String
+    var savedMarkdown: String
+
+    var isDirty: Bool { file != nil && markdown != savedMarkdown }
+    var title: String { file?.lastPathComponent ?? "Добро пожаловать" }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     static let shared = AppState()
 
     @Published var projects: [Project] = []
     @Published var selected: URL?
-    @Published var currentFile: URL?
-    @Published var markdown = ""
-    @Published var savedMarkdown = ""
+    @Published var tabs: [DocumentTab] = []
+    @Published var activeTabID: DocumentTab.ID?
     @Published var mode: EditorMode = .read
     @Published var toc: [TocItem] = []
     @Published var activeMarks: Set<String> = []
@@ -91,8 +103,22 @@ final class AppState: ObservableObject {
 
     func showSettings() { openSettingsAction?() }
 
-    var isDirty: Bool { currentFile != nil && markdown != savedMarkdown }
-    var title: String { currentFile?.lastPathComponent ?? "Добро пожаловать" }
+    private var activeIndex: Int? { tabs.firstIndex { $0.id == activeTabID } }
+    var activeTab: DocumentTab? { activeIndex.map { tabs[$0] } }
+
+    /// Доступ к документу активной вкладки в прежних терминах — для видов и самопроверки.
+    var currentFile: URL? { activeTab?.file }
+    var markdown: String {
+        get { activeTab?.markdown ?? "" }
+        set { if let i = activeIndex { tabs[i].markdown = newValue } }
+    }
+    var savedMarkdown: String {
+        get { activeTab?.savedMarkdown ?? "" }
+        set { if let i = activeIndex { tabs[i].savedMarkdown = newValue } }
+    }
+
+    var isDirty: Bool { activeTab?.isDirty ?? false }
+    var title: String { activeTab?.title ?? "Добро пожаловать" }
 
     var subtitle: String {
         guard let file = currentFile else { return "демо-документ" }
@@ -114,10 +140,11 @@ final class AppState: ObservableObject {
             guard url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" else { return }
             NSWorkspace.shared.open(url)
         }
-        markdown = Demo.document
-        savedMarkdown = markdown
+        let demo = Self.demoTab()
+        tabs = [demo]
+        activeTabID = demo.id
         applyTheme()
-        editor.load(markdown: markdown)
+        editor.load(markdown: demo.markdown)
         editor.setMode(mode)
         runSelfCheckIfAsked()
         startUpdates()
@@ -221,19 +248,57 @@ final class AppState: ObservableObject {
         }
     }
 
+    static func demoTab() -> DocumentTab {
+        DocumentTab(id: UUID(), file: nil, markdown: Demo.document, savedMarkdown: Demo.document)
+    }
+
     func open(_ url: URL) {
-        guard url != currentFile else { return }
-        guard confirmLeavingCurrent() else { return }
+        // Уже открытый файл не читается с диска заново: в его вкладке могут быть правки.
+        if let existing = tabs.first(where: { $0.file == url }) {
+            selected = url
+            if existing.id != activeTabID { activate(existing.id) }
+            return
+        }
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
-            currentFile = url
-            selected = url
-            markdown = text
-            savedMarkdown = text
-            editor.load(markdown: text)
+            let tab = DocumentTab(id: UUID(), file: url, markdown: text, savedMarkdown: text)
+            tabs.append(tab)
+            activate(tab.id)
         } catch {
             message = "Не удалось открыть файл: \(error.localizedDescription)"
         }
+    }
+
+    func activate(_ id: DocumentTab.ID) {
+        guard let tab = tabs.first(where: { $0.id == id }), activeTabID != id else { return }
+        activeTabID = id
+        selected = tab.file
+        showTocPopover = false
+        editor.load(markdown: tab.markdown)
+    }
+
+    func closeActiveTab() {
+        if let id = activeTabID { closeTab(id) }
+    }
+
+    /// Закрывает вкладку; с правками — спрашивает о сохранении. Последняя вкладка
+    /// заменяется демо-документом, чтобы редактор не оставался пустым.
+    func closeTab(_ id: DocumentTab.ID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        guard confirmClosing(tabs[i]) else { return }
+        let wasActive = activeTabID == id
+        tabs.remove(at: i)
+        if tabs.isEmpty { tabs.append(Self.demoTab()) }
+        if wasActive { activate(tabs[min(i, tabs.count - 1)].id) }
+    }
+
+    func closeOtherTabs(_ keep: DocumentTab.ID) {
+        for tab in tabs where tab.id != keep { closeTab(tab.id) }
+    }
+
+    func selectTab(offset: Int) {
+        guard let i = activeIndex, tabs.count > 1 else { return }
+        activate(tabs[(i + offset + tabs.count) % tabs.count].id)
     }
 
     func save() {
@@ -258,9 +323,11 @@ final class AppState: ObservableObject {
         if url.pathExtension.isEmpty { url = url.appendingPathExtension("md") }
         do {
             try markdown.write(to: url, atomically: true, encoding: .utf8)
-            currentFile = url
+            if let i = activeIndex {
+                tabs[i].file = url
+                tabs[i].savedMarkdown = tabs[i].markdown
+            }
             selected = url
-            savedMarkdown = markdown
             refresh()
             message = "Сохранено"
         } catch {
@@ -277,7 +344,6 @@ final class AppState: ObservableObject {
         let name = url.deletingPathExtension().lastPathComponent
         do {
             try "# \(name)\n\n".write(to: url, atomically: true, encoding: .utf8)
-            currentFile = nil
             refresh()
             open(url)
             setMode(.wysiwyg)
@@ -292,9 +358,18 @@ final class AppState: ObservableObject {
 
     // MARK: Helpers
 
-    /// Offers to save before the current document is replaced.
+    /// Перед выходом или обновлением: предлагает сохранить все вкладки с правками.
     func confirmLeavingCurrent() -> Bool {
-        guard isDirty, let file = currentFile else { return true }
+        for tab in tabs where tab.isDirty {
+            if !confirmClosing(tab) { return false }
+        }
+        return true
+    }
+
+    /// Спрашивает о несохранённых правках вкладки; false — пользователь отменил.
+    @discardableResult
+    private func confirmClosing(_ tab: DocumentTab) -> Bool {
+        guard tab.isDirty, let file = tab.file else { return true }
         let alert = NSAlert()
         alert.messageText = "Сохранить изменения в «\(file.lastPathComponent)»?"
         alert.informativeText = "Если не сохранить, правки будут потеряны."
@@ -303,8 +378,14 @@ final class AppState: ObservableObject {
         alert.addButton(withTitle: "Отмена")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            save()
-            return true
+            do {
+                try tab.markdown.write(to: file, atomically: true, encoding: .utf8)
+                if let i = tabs.firstIndex(where: { $0.id == tab.id }) { tabs[i].savedMarkdown = tab.markdown }
+                return true
+            } catch {
+                message = "Ошибка сохранения: \(error.localizedDescription)"
+                return false
+            }
         case .alertSecondButtonReturn:
             return true
         default:

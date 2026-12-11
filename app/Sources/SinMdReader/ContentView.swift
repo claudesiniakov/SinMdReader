@@ -131,6 +131,8 @@ struct EditorPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            TabStrip()
+            Divider()
             EditorWebView(editor: state.editor)
             Divider()
             HStack(spacing: 14) {
@@ -320,5 +322,74 @@ struct CompactInspector: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
         }
+    }
+}
+
+/// Полоса вкладок над документом: плоские прямоугольные вкладки во всю ширину,
+/// активная — цветом документа и с тонкой акцентной рамкой, точка — несохранённые правки.
+struct TabStrip: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(state.tabs) { tab in
+                    TabChip(tab: tab, active: tab.id == state.activeTabID)
+                }
+            }
+        }
+        // Иначе ScrollView в VStack тянется по высоте и растягивает вкладки на всё окно.
+        .fixedSize(horizontal: false, vertical: true)
+        // Непрозрачный цвет, а не материал: в снимках изнутри приложения материалы рисуются чёрным.
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+}
+
+struct TabChip: View {
+    @EnvironmentObject private var state: AppState
+    let tab: DocumentTab
+    let active: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(tab.title)
+                .lineLimit(1)
+                .foregroundStyle(active ? .primary : .secondary)
+            if tab.isDirty {
+                Circle()
+                    .fill(.orange)
+                    .frame(width: 6, height: 6)
+                    .help("Есть несохранённые изменения")
+            }
+            Button { state.closeTab(tab.id) } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Закрыть вкладку (⌘W)")
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxHeight: .infinity)
+        .background(active ? Color(nsColor: .textBackgroundColor) : .clear)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Color.secondary.opacity(0.3))
+                .frame(width: 0.5)
+        }
+        .overlay {
+            if active {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { state.activate(tab.id) }
+        .contextMenu {
+            Button("Закрыть") { state.closeTab(tab.id) }
+            Button("Закрыть остальные") { state.closeOtherTabs(tab.id) }
+        }
+        .help(tab.file?.path ?? "демо-документ")
     }
 }

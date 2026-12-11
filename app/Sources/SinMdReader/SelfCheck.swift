@@ -16,33 +16,18 @@ extension AppState {
         try? await Task.sleep(nanoseconds: UInt64(seconds * max(1, pace) * 1_000_000_000))
     }
 
-    /// The window drawn into a file: screen recording is not needed, and the
-    /// out-of-process web view is snapshotted separately and pasted in.
+    /// The window drawn into a file: screen recording is not needed, and on current
+    /// macOS cacheDisplay renders the out-of-process web view as well.
     private func shoot(name: String) async {
         guard let dir = ProcessInfo.processInfo.environment["SINMD_SHOTS"] else { return }
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
               let view = window.contentView else { return }
-        let page: NSImage? = await withCheckedContinuation { continuation in
-            let config = WKSnapshotConfiguration()
-            config.afterScreenUpdates = true
-            editor.webView.takeSnapshot(with: config) { image, _ in continuation.resume(returning: image) }
-        }
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
-        let image = NSImage(size: view.bounds.size)
-        image.addRepresentation(rep)
-        if let page {
-            let frame = editor.webView.convert(editor.webView.bounds, to: view)
-            image.lockFocus()
-            page.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1)
-            image.unlockFocus()
-        }
-        guard let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
         let url = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
         try? png.write(to: url)
-        NSLog("shot: %@ %.0fx%.0f", url.path, image.size.width, image.size.height)
+        NSLog("shot: %@ %.0fx%.0f", url.path, rep.size.width, rep.size.height)
     }
 
     private func mainWindow() -> NSWindow? {
@@ -114,6 +99,7 @@ extension AppState {
         open(file)
         await pause(1.2)
         expect(currentFile == file, "файл открыт")
+        expect(tabs.count == 2, "файл открылся во второй вкладке рядом с демо (вкладок \(tabs.count))")
         expect(markdown == original, "текст файла прочитан без изменений")
         expect(!isDirty, "сразу после открытия файл не изменён")
         expect(toc.map(\.text) == ["Проверка", "Второй раздел"], "содержание файла: \(toc.map(\.text))")
@@ -211,6 +197,54 @@ extension AppState {
         await pause(0.8)
         await shoot(name: "panel-settings")
         panel = startPanel
+
+        // Вкладки: второй документ открывается рядом, правки остаются в своей вкладке.
+        let tabFile2 = dir.appendingPathComponent("Вторая вкладка.md")
+        try? "# Вкладка два\n\nТекст второй.\n".write(to: tabFile2, atomically: true, encoding: .utf8)
+        let editedMarkdown = markdown
+        let tabsBefore = tabs.count
+        open(tabFile2)
+        await pause(1.2)
+        expect(tabs.count == tabsBefore + 1 && currentFile == tabFile2,
+               "вторая вкладка открылась (вкладок \(tabs.count))")
+        expect(toc.map(\.text) == ["Вкладка два"], "содержание второй вкладки: \(toc.map(\.text))")
+        open(tabFile2)
+        await pause(0.4)
+        expect(tabs.count == tabsBefore + 1, "повторное открытие не создаёт вкладку")
+        open(file)
+        await pause(1.0)
+        expect(tabs.count == tabsBefore + 1 && currentFile == file, "переход к уже открытому файлу — без новой вкладки")
+        expect(markdown == editedMarkdown, "правки первой вкладки сохранились при переключении")
+        selectTab(offset: 1)
+        await pause(1.0)
+        expect(currentFile == tabFile2 && markdown.contains("Вкладка два"), "следующая вкладка по команде")
+        await shoot(name: "tabs")
+        closeActiveTab()
+        await pause(0.8)
+        expect(tabs.count == tabsBefore && currentFile == file, "вкладка закрылась, активна соседняя")
+        // Закрытие всех вкладок возвращает демо-документ.
+        if isDirty { savedMarkdown = markdown }
+        closeActiveTab()
+        await pause(0.8)
+        expect(tabs.count == 1 && currentFile == nil, "после закрытия файла осталась демо-вкладка")
+        closeActiveTab()
+        await pause(0.8)
+        expect(tabs.count == 1 && currentFile == nil && markdown.contains("SinMdReader"),
+               "закрытие последней вкладки открывает демо заново")
+
+        // В меню ⌘W — «Закрыть вкладку», а не закрытие окна; ⌃Tab листает вкладки.
+        let menuKeys: [(String, String, NSEvent.ModifierFlags)] = (NSApp.mainMenu?.items ?? []).flatMap { top in
+            (top.submenu?.items ?? []).compactMap { item in
+                item.keyEquivalent.isEmpty ? nil : (item.title, item.keyEquivalent, item.keyEquivalentModifierMask)
+            }
+        }
+        let wItems = menuKeys.filter { $0.1 == "w" && $0.2 == .command }
+        NSLog("check-debug: ⌘W: %@", wItems.map(\.0).joined(separator: ", "))
+        expect(wItems.map(\.0) == ["Закрыть вкладку"], "⌘W — «Закрыть вкладку» (найдено: \(wItems.map(\.0)))")
+        expect(menuKeys.contains { $0.0 == "Следующая вкладка" && $0.1 == "\t" && $0.2 == .control },
+               "⌃Tab — «Следующая вкладка»")
+        expect(menuKeys.contains { $0.0 == "Предыдущая вкладка" && $0.1 == "\t" && $0.2 == [.control, .shift] },
+               "⌃⇧Tab — «Предыдущая вкладка»")
 
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
         let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")

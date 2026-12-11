@@ -75,6 +75,14 @@ struct AppCommands: Commands {
             Button("Сохранить как…") { state.saveAs() }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
         }
+        CommandGroup(after: .saveItem) {
+            Button("Закрыть вкладку") { state.closeActiveTab() }
+                .keyboardShortcut("w")
+            Button("Следующая вкладка") { state.selectTab(offset: 1) }
+                .keyboardShortcut(KeyEquivalent.tab, modifiers: .control)
+            Button("Предыдущая вкладка") { state.selectTab(offset: -1) }
+                .keyboardShortcut(KeyEquivalent.tab, modifiers: [.control, .shift])
+        }
         CommandMenu("Режим") {
             ForEach(Array(EditorMode.allCases.enumerated()), id: \.element.id) { index, mode in
                 Button(mode.title) { state.setMode(mode) }
