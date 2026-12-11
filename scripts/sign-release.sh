@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Офлайн-подпись релиза: подписывает SinMdReader.zip из черновика релиза ключом Ed25519,
-# которого нет на GitHub, загружает SinMdReader.zip.sig и публикует релиз.
+# Запасной путь подписи: обычно релиз подписывает скрипт на сервере
+# (ssh prod /opt/sinmd-sign/sign-release.sh vX.Y.Z --confirm), ключ живёт только там.
+# Этот скрипт нужен, когда сервер недоступен: он подписывает SinMdReader.zip
+# из черновика релиза локальным ключом, загружает SinMdReader.zip.sig и публикует релиз.
 #
 #   scripts/sign-release.sh v0.2.0            — показать, что будет подписано
 #   scripts/sign-release.sh v0.2.0 --confirm  — подписать и опубликовать
