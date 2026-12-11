@@ -6,12 +6,26 @@ struct SettingsView: View {
     @ObservedObject var updater: Updater
 
     var body: some View {
+        TabView {
+            generalSettings.tabItem { Label("Основные", systemImage: "gearshape") }
+            ShortcutSettingsView(state: state).tabItem { Label("Горячие клавиши", systemImage: "keyboard") }
+        }
+        .frame(width: 490, height: 510)
+        .navigationTitle("Настройки")
+    }
+
+    private var generalSettings: some View {
         Form {
             Section("Оформление") {
                 Picker("Тема", selection: $state.theme) {
                     ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                Stepper(value: Binding(get: { state.documentFontSize }, set: { state.setDocumentFontSize($0) }),
+                        in: AppState.documentFontSizes) {
+                    LabeledContent("Размер шрифта документа", value: "\(state.documentFontSize)")
+                        .monospacedDigit()
+                }
                 Picker("Правая панель", selection: $state.panel) {
                     ForEach(PanelState.allCases) { Text($0.title).tag($0) }
                 }
@@ -37,9 +51,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .navigationTitle("Настройки")
     }
 
     private func inspectorOrderRow(_ section: InspectorSection) -> some View {
@@ -50,13 +61,13 @@ struct SettingsView: View {
                 Label("Переместить «\(section.title)» вверх", systemImage: "arrow.up").labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
-            .help("Переместить вверх")
+            .hoverHint("Переместить вверх")
             .disabled(state.inspectorOrder.first == section)
             Button { state.moveInspectorSection(section, by: 1) } label: {
                 Label("Переместить «\(section.title)» вниз", systemImage: "arrow.down").labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
-            .help("Переместить вниз")
+            .hoverHint("Переместить вниз")
             .disabled(state.inspectorOrder.last == section)
         }
     }
@@ -76,7 +87,7 @@ struct SettingsButton: View {
             }
         }
         .buttonStyle(.bordered)
-        .help("Настройки (⌘,)")
+        .hoverHint("Настройки (⌘,)")
         .accessibilityLabel("Настройки")
     }
 }

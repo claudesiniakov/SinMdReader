@@ -21,16 +21,23 @@ struct TocItem: Identifiable, Hashable {
     let text: String
 }
 
+struct DocumentFindResult {
+    let position: Int
+    let total: Int
+}
+
 /// What the app asks of the document view. The web editor answers it today; a
 /// native editor can answer the same calls later without touching the app.
 protocol DocumentEditor: AnyObject {
-    func load(markdown: String, documentID: UUID)
+    func load(markdown: String, documentID: UUID, isNote: Bool)
     func setMode(_ mode: EditorMode)
     func run(command: String)
     func setLink(_ href: String)
     func goto(heading index: Int)
+    func goto(fragment: String, documentID: UUID)
     func insertDiagram(_ code: String, syntax: String, documentID: UUID)
     func setTheme(dark: Bool)
+    func setDocumentFontSize(_ size: Int)
 }
 
 /// The editor page bundled with the app, served over its own URL scheme so ES
@@ -41,7 +48,9 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     var onChange: ((UUID, String) -> Void)?
     var onToc: (([TocItem]) -> Void)?
     var onMarks: ((Set<String>) -> Void)?
-    var onLink: ((URL) -> Void)?
+    var onLink: ((String, UUID, Bool) -> Void)?
+    var onMissingFragment: ((UUID, String) -> Void)?
+    var onFindResult: ((UUID, String, DocumentFindResult) -> Void)?
 
     private var ready = false
     private var pending: [String] = []
@@ -72,19 +81,55 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
 
     // MARK: DocumentEditor
 
-    func load(markdown: String, documentID: UUID) {
-        call("sinmd.load(\(jsString(markdown)), \(jsString(documentID.uuidString)))")
+    func load(markdown: String, documentID: UUID, isNote: Bool) {
+        call("sinmd.load(\(jsString(markdown)), \(jsString(documentID.uuidString)), \(isNote))")
+    }
+
+    func setNoteAutosave(_ enabled: Bool, documentID: UUID) {
+        call("sinmd.setNoteAutosave(\(enabled), \(jsString(documentID.uuidString)))")
     }
     func setMode(_ mode: EditorMode) { call("sinmd.setMode(\(jsString(mode.rawValue)))") }
     func run(command: String) { call("sinmd.command(\(jsString(command)))") }
     func setLink(_ href: String) { call("sinmd.link(\(jsString(href)))") }
     func goto(heading index: Int) { call("sinmd.goto(\(index))") }
+    func goto(fragment: String, documentID: UUID) {
+        call("void sinmd.gotoFragment(\(jsString(fragment)), \(jsString(documentID.uuidString)))")
+    }
     func insertDiagram(_ code: String, syntax: String, documentID: UUID) {
         call("sinmd.insertDiagram(\(jsString(code)), \(jsString(syntax)), \(jsString(documentID.uuidString)))")
     }
     func setTheme(dark: Bool) {
         if logging { NSLog("bridge: theme %@", dark ? "dark" : "light") }
         call("sinmd.setTheme(\(jsString(dark ? "dark" : "light")))")
+    }
+
+    func setDocumentFontSize(_ size: Int) {
+        call("sinmd.setDocumentFontSize(\(size))")
+    }
+
+    func setFindQuery(_ query: String, documentID: UUID) {
+        call("sinmd.setFindQuery(\(jsString(query)), \(jsString(documentID.uuidString)))")
+    }
+
+    func moveFind(by offset: Int, documentID: UUID) {
+        call("sinmd.moveFind(\(offset), \(jsString(documentID.uuidString)))")
+    }
+
+    func focusDocument() {
+        webView.window?.makeFirstResponder(webView)
+        call("sinmd.focusDocument()")
+    }
+
+    @MainActor
+    func printableHTML(documentID: UUID, title: String) async throws -> String {
+        guard ready else { throw DocumentOutputError.editorNotReady }
+        let value = try await webView.callAsyncJavaScript(
+            "return await sinmd.printableHTML(documentID, title)",
+            arguments: ["documentID": documentID.uuidString, "title": title],
+            in: nil, in: .page
+        )
+        guard let html = value as? String, !html.isEmpty else { throw DocumentOutputError.missingDocument }
+        return html
     }
 
     // MARK: Messages from the page
@@ -112,8 +157,22 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
             onToc?(items)
         case "marks":
             onMarks?(Set((body["marks"] as? [String]) ?? []))
+        case "find-results":
+            if let rawID = body["documentID"] as? String, let id = UUID(uuidString: rawID),
+               let query = body["query"] as? String, let position = body["position"] as? Int,
+               let total = body["total"] as? Int {
+                onFindResult?(id, query, DocumentFindResult(position: position, total: total))
+            }
         case "open-link":
-            if let href = body["href"] as? String, let url = URL(string: href) { onLink?(url) }
+            if let href = body["href"] as? String, let rawID = body["documentID"] as? String,
+               let id = UUID(uuidString: rawID), let inReading = body["inReading"] as? Bool {
+                onLink?(href, id, inReading)
+            }
+        case "missing-fragment":
+            if let fragment = body["fragment"] as? String, let rawID = body["documentID"] as? String,
+               let id = UUID(uuidString: rawID) {
+                onMissingFragment?(id, fragment)
+            }
         default:
             break
         }

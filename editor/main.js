@@ -1,4 +1,5 @@
 import './style.css';
+import readerStyles from './style.css?inline';
 import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
@@ -12,11 +13,13 @@ import hljs from 'highlight.js';
 import MarkdownIt from 'markdown-it';
 
 import { EditorView, basicSetup } from 'codemirror';
-import { EditorState, EditorSelection, Compartment } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, Prec } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
 import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { createDocumentFind, documentFindMarks } from './find.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.webkit?.messageHandlers;
@@ -70,7 +73,7 @@ const DiagramCodeBlock = CodeBlockLowlight.extend({
   },
 });
 
-const state = { markdown: '', documentID: null, mode: 'wysiwyg', theme: 'light' };
+const state = { markdown: '', documentID: null, autosave: false, mode: 'wysiwyg', theme: 'light' };
 let loading = false;
 let syncTimer = 0;
 
@@ -90,6 +93,10 @@ const editor = new Editor({
   ],
   onUpdate() {
     if (loading) return;
+    if (state.autosave) {
+      syncFromWysiwyg();
+      return;
+    }
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncFromWysiwyg, 200);
   },
@@ -119,6 +126,8 @@ const cm = new EditorView({
     doc: '',
     extensions: [
       basicSetup,
+      Prec.highest(keymap.of([{ key: 'Mod-f', run: () => true }])),
+      documentFindMarks,
       EditorView.lineWrapping,
       cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
       cmTheme.of([]),
@@ -128,6 +137,10 @@ const cm = new EditorView({
       }),
     ],
   }),
+});
+
+const finder = createDocumentFind(cm, $('preview'), $('wysiwyg'), $('wysiwygScroll'), result => {
+  post('find-results', { documentID: state.documentID, ...result });
 });
 
 // ---------- Reading mode ----------
@@ -151,17 +164,50 @@ const md = new MarkdownIt({
   },
 });
 
+const headingSelector = 'h1,h2,h3,h4,h5,h6';
+const anchorSelector = '[id], a[name]';
+
+function assignHeadingAnchors(container) {
+  const taken = new Set();
+  for (const element of container.querySelectorAll(anchorSelector)) {
+    if (element.id) taken.add(element.id);
+    const name = element.getAttribute('name');
+    if (name) taken.add(name);
+  }
+  for (const heading of container.querySelectorAll(headingSelector)) {
+    if (heading.id) continue;
+    const base = heading.textContent.trim().normalize('NFC').toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s+/g, '-');
+    if (!base) continue;
+    let id = base;
+    for (let suffix = 1; taken.has(id); suffix++) id = base + '-' + suffix;
+    heading.id = id;
+    taken.add(id);
+  }
+}
+
 let previewToken = 0;
-async function renderPreview() {
+let previewReady = Promise.resolve();
+let fragmentRequest = 0;
+
+function renderPreview() {
   const token = ++previewToken;
   const el = $('preview');
   el.innerHTML = md.render(state.markdown);
+  assignHeadingAnchors(el);
   reportToc();
-  for (const slot of [...el.querySelectorAll('pre.diagram')]) {
+  finder.refresh(state.mode);
+  previewReady = renderDiagrams(el, () => token === previewToken).then(() => {
+    if (token === previewToken) reportToc();
+  });
+}
+
+async function renderDiagrams(container, isCurrent = () => true) {
+  for (const slot of container.querySelectorAll('pre.diagram')) {
     const res = await drawDiagram(decodeURIComponent(slot.dataset.code), slot.dataset.syntax);
-    if (token !== previewToken) return;
+    if (!isCurrent()) return;
     if (res?.svg) {
-      const box = document.createElement('div');
+      const box = container.ownerDocument.createElement('div');
       box.className = 'diagram-svg';
       box.innerHTML = res.svg;
       slot.replaceWith(box);
@@ -170,7 +216,6 @@ async function renderPreview() {
       slot.title = res?.error ?? 'не удалось нарисовать диаграмму';
     }
   }
-  reportToc();
 }
 
 // ---------- Shared state ----------
@@ -179,11 +224,12 @@ function setMarkdown(text) {
   state.markdown = text;
   post('change', { documentID: state.documentID, markdown: text });
   reportToc();
+  queueMicrotask(() => finder.refresh(state.mode));
 }
 
 function headingEls() {
   const root = state.mode === 'read' ? $('preview') : $('wysiwyg');
-  return [...root.querySelectorAll('h1,h2,h3,h4,h5,h6')];
+  return [...root.querySelectorAll(headingSelector)];
 }
 
 function reportToc() {
@@ -308,10 +354,15 @@ const SOURCE = {
 // ---------- API for the app ----------
 
 window.sinmd = {
-  load(markdown, documentID) {
+  load(markdown, documentID, isNote) {
     // Send delayed edits with the old document ID before loading the next tab.
     if (syncTimer) syncFromWysiwyg();
+    if (state.documentID !== documentID) {
+      fragmentRequest++;
+      finder.setQuery('', state.mode);
+    }
     state.documentID = documentID;
+    state.autosave = isNote;
     loading = true;
     state.markdown = markdown;
     editor.commands.setContent(markdown);
@@ -323,6 +374,12 @@ window.sinmd = {
     cm.scrollDOM.scrollTop = 0;
     if (state.mode === 'read') renderPreview();
     else reportToc();
+  },
+
+  setNoteAutosave(enabled, documentID) {
+    if (state.documentID !== documentID) return;
+    state.autosave = enabled;
+    if (enabled && syncTimer) syncFromWysiwyg();
   },
 
   setMode(mode) {
@@ -340,9 +397,57 @@ window.sinmd = {
     $('wysiwygScroll').hidden = mode !== 'wysiwyg';
     $('source').hidden = mode !== 'source';
     if (mode === 'read') renderPreview();
-    else reportToc();
+    else {
+      reportToc();
+      finder.refresh(state.mode);
+    }
     if (mode === 'wysiwyg') editor.commands.focus();
     if (mode === 'source') cm.focus();
+  },
+
+  setFindQuery(query, documentID) {
+    if (state.documentID === documentID) finder.setQuery(query, state.mode);
+  },
+
+  moveFind(offset, documentID) {
+    if (state.documentID === documentID) finder.move(offset);
+  },
+
+  focusDocument() {
+    if (state.mode === 'wysiwyg') editor.commands.focus();
+    if (state.mode === 'source') cm.focus();
+  },
+
+  setDocumentFontSize(size) {
+    if (!Number.isFinite(size) || size <= 0) return;
+    document.documentElement.style.setProperty('--document-font-size', size + 'px');
+    if (state.mode === 'source') cm.requestMeasure();
+  },
+
+  async printableHTML(documentID, title) {
+    if (state.documentID !== documentID) throw new Error('Вкладка уже переключена');
+    if (syncTimer) syncFromWysiwyg();
+
+    const page = document.implementation.createHTMLDocument(title);
+    page.documentElement.lang = document.documentElement.lang;
+    page.documentElement.classList.add('print-document');
+
+    const charset = page.createElement('meta');
+    charset.setAttribute('charset', 'utf-8');
+    const policy = page.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data: sinmd: http: https:";
+    const style = page.createElement('style');
+    style.textContent = readerStyles;
+    page.head.prepend(charset, policy, style);
+
+    const documentBody = page.createElement('article');
+    documentBody.className = 'prose';
+    documentBody.innerHTML = md.render(state.markdown);
+    assignHeadingAnchors(documentBody);
+    page.body.append(documentBody);
+    await renderDiagrams(documentBody);
+    return '<!doctype html>' + page.documentElement.outerHTML;
   },
 
   command(id) {
@@ -389,6 +494,27 @@ window.sinmd = {
     scroller.scrollTop = el.offsetTop - 16;
   },
 
+  async gotoFragment(fragment, documentID) {
+    if (state.documentID !== documentID || state.mode !== 'read') return;
+    const request = ++fragmentRequest;
+    let rendering;
+    do {
+      rendering = previewReady;
+      try { await rendering; } catch { /* The rendered text can still contain the anchor. */ }
+      if (request !== fragmentRequest || state.documentID !== documentID || state.mode !== 'read') return;
+    } while (rendering !== previewReady);
+
+    if (!fragment) {
+      document.scrollingElement.scrollTop = 0;
+      return;
+    }
+    const anchors = [...$('preview').querySelectorAll(anchorSelector)];
+    const target = anchors.find(node => node.id === fragment || node.getAttribute('name') === fragment)
+      ?? anchors.find(node => node.id === fragment.normalize('NFC').toLowerCase());
+    if (target) target.scrollIntoView({ block: 'start', inline: 'nearest' });
+    else post('missing-fragment', { documentID, fragment });
+  },
+
   insertDiagram(code, syntax, documentID) {
     const language = diagramSyntax(syntax);
     if (!language || state.documentID !== documentID || state.mode === 'read' || !code.trim()) return;
@@ -425,10 +551,14 @@ window.sinmd = {
 };
 
 document.addEventListener('click', (e) => {
-  const a = e.target.closest('a[href]');
+  const a = e.target.closest?.('a');
   if (!a) return;
+  const raw = a.getAttribute('href') ?? a.getAttribute('xlink:href');
+  if (raw === null) return;
+  const inReading = state.mode === 'read' && $('preview').contains(a);
+  const href = !inReading && typeof a.href === 'string' ? a.href : raw;
   e.preventDefault();
-  post('open-link', { href: a.href });
+  if (e.isTrusted) post('open-link', { href, documentID: state.documentID, inReading });
 });
 
 window.sinmd.setMode('wysiwyg');

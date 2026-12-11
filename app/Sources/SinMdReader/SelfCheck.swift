@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import WebKit
+import PDFKit
 
 /// SINMD_SELFCHECK=1 drives the real app through the bridge and prints what it
 /// saw, so a build can be checked without clicking.
@@ -108,6 +109,15 @@ extension AppState {
         expect(toc.count == 6, "демо-документ: 6 заголовков (получено \(toc.count))")
         expect(!isDirty, "демо-документ не помечен изменённым")
 
+        setDocumentFontSize(20)
+        let fontSizes: String = await withCheckedContinuation { continuation in
+            editor.webView.evaluateJavaScript("['#preview', '#wysiwyg', '#source .cm-editor'].map(selector => getComputedStyle(document.querySelector(selector)).fontSize).join(',')") { value, _ in
+                continuation.resume(returning: value as? String ?? "")
+            }
+        }
+        expect(fontSizes == "20px,20px,17.5px", "размер шрифта применяется ко всем трём режимам")
+        setDocumentFontSize(AppState.defaultDocumentFontSize)
+
         // A folder with one file, opened as a project.
         let dir = URL(fileURLWithPath: "/tmp/sinmd-check", isDirectory: true)
         let file = dir.appendingPathComponent("Проверка.md")
@@ -163,6 +173,7 @@ extension AppState {
             expect(markdown.contains("```dot\n" + draft.syntax.starterCode + "\n```"),
                    "диаграммы: вставка в исходник добавляет код и тег формата")
         }
+        await checkPDFOutput(expect)
 
         // Jumping to a heading must not break anything.
         if let second = toc.last { goto(second) }
@@ -170,6 +181,7 @@ extension AppState {
         setMode(.read)
         await pause(1.2)
         expect(toc.count >= 2, "возврат в чтение после правки")
+        await checkDocumentFind(expect)
 
         UpdateChecks.run(expect)
 
@@ -264,27 +276,27 @@ extension AppState {
         closeActiveTab()
         await pause(0.8)
         expect(tabs.count == tabsBefore && currentFile == file, "вкладка закрылась, активна соседняя")
-        // Закрытие всех вкладок возвращает демо-документ.
+        // После закрытия демо окно остаётся без открытых документов.
         if isDirty { savedMarkdown = markdown }
         closeActiveTab()
         await pause(0.8)
         expect(tabs.count == 1 && currentFile == nil, "после закрытия файла осталась демо-вкладка")
         closeActiveTab()
         await pause(0.8)
-        expect(tabs.count == 1 && currentFile == nil && markdown.contains("SinMdReader"),
-               "закрытие последней вкладки открывает демо заново")
+        expect(tabs.isEmpty && activeTabID == nil && markdown.isEmpty && toc.isEmpty,
+               "закрытие демо оставляет пустую панель вкладок и содержание")
 
         setMode(.read)
         newTab()
         await pause(0.6)
         let draftID = activeTabID
-        expect(tabs.count == 2 && currentFile == nil && markdown.isEmpty && mode == .wysiwyg && canSave,
+        expect(tabs.count == 1 && currentFile == nil && markdown.isEmpty && mode == .wysiwyg && canSave,
                "плюс: открывается пустой документ, который можно редактировать и сохранить")
         editor.webView.evaluateJavaScript("sinmd.insert('Черновик')", completionHandler: nil)
         await pause(0.6)
         newTab()
         await pause(0.6)
-        expect(tabs.count == 3 && activeTabID != draftID && markdown.isEmpty,
+        expect(tabs.count == 2 && activeTabID != draftID && markdown.isEmpty,
                "плюс: следующий документ открывается в отдельной вкладке")
         closeActiveTab()
         await pause(0.6)
@@ -292,6 +304,7 @@ extension AppState {
                "плюс: правки несохранённого документа остаются в его вкладке")
         savedMarkdown = markdown
         closeActiveTab()
+        expect(tabs.isEmpty && activeTabID == nil, "закрытие последнего документа не возвращает демо")
 
         // В меню ⌘W — «Закрыть вкладку», а не закрытие окна; ⌃Tab листает вкладки.
         let menuKeys: [(String, String, NSEvent.ModifierFlags)] = (NSApp.mainMenu?.items ?? []).flatMap { top in
@@ -306,8 +319,28 @@ extension AppState {
                "⌃Tab — «Следующая вкладка»")
         expect(menuKeys.contains { $0.0 == "Предыдущая вкладка" && $0.1 == "\t" && $0.2 == [.control, .shift] },
                "⌃⇧Tab — «Предыдущая вкладка»")
+        for action in [ShortcutAction.newTab, .print, .exportPDF] {
+            expect(action.defaultBinding.conflictingMenuTitle(in: NSApp.mainMenu) == action.title,
+                   "горячие клавиши: \(action.defaultBinding.label) — «\(action.title)»")
+        }
+        expect(menuKeys.contains { $0.0 == ShortcutAction.findDocument.title && $0.1 == "f" && $0.2 == .command },
+               "горячие клавиши: ⌘F — поиск в документе")
+        expect(assignShortcut(ShortcutAction.save.defaultBinding, to: .newTab) == ShortcutAction.save.title,
+               "горячие клавиши: занятое сочетание не переназначается")
+        let customShortcut = ShortcutBinding("7", flags: [.command, .control, .option])
+        expect(assignShortcut(customShortcut, to: .newTab) == nil,
+               "горячие клавиши: свободное сочетание назначается")
+        await pause(0.5)
+        expect(customShortcut.conflictingMenuTitle(in: NSApp.mainMenu) == ShortcutAction.newTab.title,
+               "горячие клавиши: новое сочетание применяется к команде меню")
+        resetShortcuts()
+        await pause(0.5)
+        expect(ShortcutAction.newTab.defaultBinding.conflictingMenuTitle(in: NSApp.mainMenu) == ShortcutAction.newTab.title,
+               "горячие клавиши: сброс возвращает исходное сочетание в меню")
 
         checkSidebarFolders(expect)
+        await checkNotes(expect)
+        await checkReadingLinks(expect)
 
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
         let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")
@@ -333,6 +366,127 @@ extension AppState {
         exit(failures.isEmpty ? 0 : 1)
     }
 
+    private func checkReadingLinks(_ expect: (Bool, String) -> Void) async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let source = directory.appendingPathComponent("Ссылки.md")
+        let target = directory.appendingPathComponent("Linked File.md")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try "# Ссылки\n\n[Другой документ](Linked%20File.md#нужный-раздел)".write(to: source, atomically: true, encoding: .utf8)
+            let filler = String(repeating: "Абзац для проверки прокрутки.\n\n", count: 40)
+            let contents = "# Другой документ\n\n" + filler + "## Нужный раздел\n\n" + filler
+            try contents.write(to: target, atomically: true, encoding: .utf8)
+            setMode(.read)
+            guard let sourceID = open(source) else {
+                expect(false, "ссылки: исходный документ открыт")
+                return
+            }
+            await pause(0.5)
+            followLink("Linked%20File.md#нужный-раздел", from: sourceID, inReading: true)
+            expect(currentFile?.standardizedFileURL.path == target.standardizedFileURL.path && activeTabID != sourceID,
+                   "ссылки: относительный Markdown-файл открывается во вкладке")
+            await pause(0.5)
+            let arrived: Bool = await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("document.getElementById('нужный-раздел')?.getBoundingClientRect().top < 40 && document.scrollingElement.scrollTop > 0") { value, _ in
+                    continuation.resume(returning: value as? Bool ?? false)
+                }
+            }
+            expect(arrived, "ссылки: якорь в новом документе прокручивает к разделу")
+            if case .external(let url) = try ReadingLink.resolve("https://example.com/guide#install", from: source) {
+                expect(url.absoluteString == "https://example.com/guide#install", "ссылки: веб-адрес идёт в браузер целиком")
+            } else {
+                expect(false, "ссылки: веб-адрес распознан")
+            }
+            for tab in tabs where tab.file == source || tab.file?.standardizedFileURL.path == target.standardizedFileURL.path {
+                closeTab(tab.id)
+            }
+        } catch {
+            expect(false, "ссылки: \(error.localizedDescription)")
+        }
+    }
+
+    private func checkNotes(_ expect: (Bool, String) -> Void) async {
+        defer {
+            if activeTab?.isNote == true {
+                savedMarkdown = markdown
+                closeActiveTab()
+            }
+            try? FileManager.default.removeItem(at: notesStore.directory)
+            refreshNotes()
+        }
+        newNote()
+        guard let note = notes.first, activeTab?.isNote == true, currentFile == note.id else {
+            expect(false, "заметки: новая заметка открывается в редакторе и появляется в списке")
+            return
+        }
+        await pause(0.5)
+        editor.webView.evaluateJavaScript("sinmd.insert('Текст личной заметки')", completionHandler: nil)
+        await pause(0.5)
+        let persisted = try? String(contentsOf: note.id, encoding: .utf8)
+        expect(persisted?.contains("Текст личной заметки") == true && !isDirty,
+               "заметки: правки автоматически сохраняются на диске")
+        do {
+            let second = try notesStore.create()
+            refreshNotes()
+            expect(notes.count == 2 && second.id != note.id,
+                   "заметки: новые заметки получают разные имена")
+            try renameNote(note, to: "Переименованная заметка")
+            let renamedFile = currentFile
+            expect(title == "Переименованная заметка" && notes.contains { $0.id == renamedFile },
+                   "заметки: переименование обновляет список и открытую вкладку")
+            closeActiveTab()
+            if let renamedFile { open(renamedFile) }
+            expect(activeTab?.isNote == true && markdown.contains("Текст личной заметки"),
+                   "заметки: сохранённый текст восстанавливается после повторного открытия")
+        } catch {
+            expect(false, "заметки: \(error.localizedDescription)")
+        }
+    }
+
+    private func checkDocumentFind(_ expect: (Bool, String) -> Void) async {
+        showDocumentFind()
+        documentFindQuery = "АБЗАЦ"
+        for mode in [EditorMode.read, .wysiwyg, .source] {
+            setMode(mode)
+            await pause(0.5)
+            expect(documentFindResult?.total == 2, "поиск в режиме «\(mode.title)» находит оба совпадения без учёта регистра")
+        }
+        moveDocumentFind(by: -1)
+        await pause(0.5)
+        expect(documentFindResult?.position == 2, "поиск: переход назад с первого результата ведёт к последнему")
+        moveDocumentFind(by: 1)
+        await pause(0.5)
+        expect(documentFindResult?.position == 1, "поиск: переход вперёд с последнего результата ведёт к первому")
+        closeDocumentFind(restoreFocus: false)
+        expect(!isDocumentFindVisible && documentFindResult == nil, "поиск закрывается, счётчик очищается")
+        documentFindQuery = ""
+        setMode(.read)
+        await pause(0.5)
+    }
+
+    private func checkPDFOutput(_ expect: (Bool, String) -> Void) async {
+        guard let activeTabID, let window = mainWindow() else {
+            expect(false, "экспорт PDF: есть открытый документ и окно")
+            return
+        }
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        do {
+            let html = try await editor.printableHTML(documentID: activeTabID, title: "Проверка PDF")
+            expect(html.contains("<svg") && html.contains("Второй раздел") && mode == .source,
+                   "экспорт PDF: готовое оформление с диаграммой из режима Markdown")
+            let output = DocumentOutput(resourceRoot: Res.web)
+            try await output.load(html)
+            try await output.exportPDF(title: "Проверка PDF", to: destination, from: window)
+            let pdf = PDFDocument(url: destination)
+            expect((pdf?.pageCount ?? 0) > 0 && pdf?.string?.contains("Второй раздел") == true,
+                   "экспорт PDF: сохранён PDF с текстом документа")
+        } catch {
+            expect(false, "экспорт PDF: \(error.localizedDescription)")
+        }
+    }
+
     private func checkSidebarFolders(_ expect: (Bool, String) -> Void) {
         let manager = FileManager.default
         let base = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -345,9 +499,17 @@ extension AppState {
             try manager.createDirectory(at: subfolder, withIntermediateDirectories: true)
             try manager.createDirectory(at: neighbor, withIntermediateDirectories: false)
             try "# Исходный текст".write(to: file, atomically: true, encoding: .utf8)
+            let otherFile = folder.appendingPathComponent("Заголовок.md")
+            try "# Файл".write(to: otherFile, atomically: true, encoding: .utf8)
             let count = projects.count
             addFolders([folder, neighbor, folder], openFirst: false)
             expect(projects.count == count + 2, "панель: несколько папок сразу, без дублей")
+            let tree = Files.scan(folder)
+            let results = tree.matchingFileNames("фАЙЛ.MD")
+            expect(results?.children?.map(\.id) == [subfolder] && results?.children?.first?.children?.map(\.id) == [file],
+                   "поиск файлов: регистр не важен, остаются совпавший файл и путь к нему")
+            expect(tree.matchingFileNames("нет совпадений") == nil && tree.matchingFileNames("") == tree,
+                   "поиск файлов: пустой результат и восстановление полного дерева")
             setFolderExpanded(folder, false)
             setFolderExpanded(subfolder, true)
             open(file)

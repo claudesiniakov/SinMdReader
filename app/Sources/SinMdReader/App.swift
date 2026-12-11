@@ -3,6 +3,8 @@ import SwiftUI
 /// Файлы из Finder (двойной щелчок, «Открыть с помощью», перетаскивание на иконку в Dock)
 /// приходят событием «открыть документ», а не через окно SwiftUI.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var findKeyMonitor: Any?
+
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first(where: \.isFileURL) else { return }
         Task { @MainActor in
@@ -10,8 +12,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in AppState.shared.applyTheme() }
+        // Handle Find before the focused web editor consumes its own search shortcut.
+        findKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let state = AppState.shared
+            guard state.activeTabID != nil, let window = state.editor.webView.window,
+                  event.window === window, window.attachedSheet == nil, NSApp.modalWindow == nil else { return event }
+            if ShortcutBinding(event: event) == state.shortcutBinding(for: .findDocument) {
+                if !event.isARepeat { state.showDocumentFind() }
+                return nil
+            }
+            if state.isDocumentFindVisible && event.characters == "\u{1b}" {
+                state.closeDocumentFind()
+                return nil
+            }
+            return event
+        }
+    }
+
+    @MainActor
+    func applicationWillTerminate(_ notification: Notification) {
+        if let findKeyMonitor { NSEvent.removeMonitor(findKeyMonitor) }
+        findKeyMonitor = nil
     }
 
     /// С одной сценой Window закрытие окна завершало бы приложение; оно остаётся работать,
@@ -63,31 +87,58 @@ struct AppCommands: Commands {
             Toggle("Проверять обновления автоматически", isOn: $updater.autoCheck)
         }
         CommandGroup(replacing: .newItem) {
-            Button("Новый файл…") { state.newFile() }
-                .keyboardShortcut("n")
-            Button("Добавить папки…") { state.openFolder() }
-                .keyboardShortcut("o")
+            Button(ShortcutAction.newTab.title) { state.newTab() }
+                .keyboardShortcut(state.shortcutBinding(for: .newTab).keyboardShortcut)
+            Button(ShortcutAction.newFile.title) { state.newFile() }
+                .keyboardShortcut(state.shortcutBinding(for: .newFile).keyboardShortcut)
+            Button(ShortcutAction.openFolders.title) { state.openFolder() }
+                .keyboardShortcut(state.shortcutBinding(for: .openFolders).keyboardShortcut)
         }
         CommandGroup(replacing: .saveItem) {
-            Button("Сохранить") { state.save() }
-                .keyboardShortcut("s")
+            Button(ShortcutAction.save.title) { state.save() }
+                .keyboardShortcut(state.shortcutBinding(for: .save).keyboardShortcut)
                 .disabled(!state.canSave)
-            Button("Сохранить как…") { state.saveAs() }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+            Button(ShortcutAction.saveAs.title) { state.saveAs() }
+                .keyboardShortcut(state.shortcutBinding(for: .saveAs).keyboardShortcut)
+                .disabled(state.activeTabID == nil)
         }
         CommandGroup(after: .saveItem) {
-            Button("Закрыть вкладку") { state.closeActiveTab() }
-                .keyboardShortcut("w")
-            Button("Следующая вкладка") { state.selectTab(offset: 1) }
-                .keyboardShortcut(KeyEquivalent.tab, modifiers: .control)
-            Button("Предыдущая вкладка") { state.selectTab(offset: -1) }
-                .keyboardShortcut(KeyEquivalent.tab, modifiers: [.control, .shift])
+            Button(ShortcutAction.closeTab.title) { state.closeActiveTab() }
+                .keyboardShortcut(state.shortcutBinding(for: .closeTab).keyboardShortcut)
+                .disabled(state.activeTabID == nil)
+            Button(ShortcutAction.nextTab.title) { state.selectTab(offset: 1) }
+                .keyboardShortcut(state.shortcutBinding(for: .nextTab).keyboardShortcut)
+            Button(ShortcutAction.previousTab.title) { state.selectTab(offset: -1) }
+                .keyboardShortcut(state.shortcutBinding(for: .previousTab).keyboardShortcut)
+        }
+        CommandGroup(replacing: .printItem) {
+            Button(ShortcutAction.print.title) { state.outputDocument(.print) }
+                .keyboardShortcut(state.shortcutBinding(for: .print).keyboardShortcut)
+                .disabled(state.activeTabID == nil || state.isPreparingOutput)
+            Button(ShortcutAction.exportPDF.title) { state.outputDocument(.pdf) }
+                .keyboardShortcut(state.shortcutBinding(for: .exportPDF).keyboardShortcut)
+                .disabled(state.activeTabID == nil || state.isPreparingOutput)
+        }
+        CommandGroup(before: .textEditing) {
+            Button(ShortcutAction.findDocument.title) { state.showDocumentFind() }
+                .keyboardShortcut(state.shortcutBinding(for: .findDocument).keyboardShortcut)
+                .disabled(state.activeTabID == nil)
         }
         CommandMenu("Режим") {
-            ForEach(Array(EditorMode.allCases.enumerated()), id: \.element.id) { index, mode in
+            ForEach(EditorMode.allCases) { mode in
                 Button(mode.title) { state.setMode(mode) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                    .keyboardShortcut(state.shortcutBinding(for: mode.shortcutAction).keyboardShortcut)
             }
+            Divider()
+            Button(ShortcutAction.increaseFont.title) { state.setDocumentFontSize(state.documentFontSize + 1) }
+                .keyboardShortcut(state.shortcutBinding(for: .increaseFont).keyboardShortcut)
+                .disabled(state.documentFontSize == AppState.documentFontSizes.upperBound)
+            Button(ShortcutAction.decreaseFont.title) { state.setDocumentFontSize(state.documentFontSize - 1) }
+                .keyboardShortcut(state.shortcutBinding(for: .decreaseFont).keyboardShortcut)
+                .disabled(state.documentFontSize == AppState.documentFontSizes.lowerBound)
+            Button(ShortcutAction.resetFont.title) { state.setDocumentFontSize(AppState.defaultDocumentFontSize) }
+                .keyboardShortcut(state.shortcutBinding(for: .resetFont).keyboardShortcut)
+                .disabled(state.documentFontSize == AppState.defaultDocumentFontSize)
             Divider()
             Picker("Тема", selection: $state.theme) {
                 ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
@@ -95,8 +146,8 @@ struct AppCommands: Commands {
             Picker("Правая панель", selection: $state.panel) {
                 ForEach(PanelState.allCases) { Text($0.title).tag($0) }
             }
-            Button("Переключить правую панель") { state.panel = state.panel.next }
-                .keyboardShortcut("i", modifiers: [.command, .option])
+            Button(ShortcutAction.toggleInspector.title) { state.panel = state.panel.next }
+                .keyboardShortcut(state.shortcutBinding(for: .toggleInspector).keyboardShortcut)
         }
     }
 }

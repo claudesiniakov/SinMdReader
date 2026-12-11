@@ -41,7 +41,7 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button { state.openFolder() } label: { Image(systemName: "folder.badge.plus") }
-                    .help("Добавить папки (⌘O)")
+                    .hoverHint(state.shortcutHint(for: .openFolders))
             }
             ToolbarItem(placement: .principal) {
                 Picker("Режим", selection: modeSelection) {
@@ -53,8 +53,24 @@ struct ContentView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { state.save() } label: { Image(systemName: "arrow.down.document") }
-                    .help("Сохранить (⌘S)")
+                    .hoverHint(state.shortcutHint(for: .save))
                     .disabled(!state.canSave)
+                Button {
+                    state.setDocumentFontSize(state.documentFontSize - 1)
+                } label: {
+                    Label(ShortcutAction.decreaseFont.title, systemImage: "textformat.size.smaller")
+                        .labelStyle(.iconOnly)
+                }
+                .hoverHint(state.shortcutHint(for: .decreaseFont))
+                .disabled(state.documentFontSize == AppState.documentFontSizes.lowerBound)
+                Button {
+                    state.setDocumentFontSize(state.documentFontSize + 1)
+                } label: {
+                    Label(ShortcutAction.increaseFont.title, systemImage: "textformat.size.larger")
+                        .labelStyle(.iconOnly)
+                }
+                .hoverHint(state.shortcutHint(for: .increaseFont))
+                .disabled(state.documentFontSize == AppState.documentFontSizes.upperBound)
                 Menu {
                     Picker("Тема", selection: $state.theme) {
                         ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
@@ -65,7 +81,7 @@ struct ContentView: View {
                 } primaryAction: {
                     state.toggleTheme()
                 }
-                .help("Тема: \(state.theme.title.lowercased())")
+                .hoverHint("Тема: \(state.theme.title.lowercased())")
                 Menu {
                     Picker("Правая панель", selection: $state.panel) {
                         ForEach(PanelState.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
@@ -76,7 +92,7 @@ struct ContentView: View {
                 } primaryAction: {
                     state.panel = state.panel.next
                 }
-                .help("Правая панель: \(state.panel.title.lowercased()) (⌘⌥I — следующее состояние)")
+                .hoverHint("Правая панель: \(state.panel.title.lowercased()) (\(state.shortcutBinding(for: .toggleInspector).label) — следующее состояние)")
             }
         }
         .alert("SinMdReader", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
@@ -97,9 +113,17 @@ struct ContentView: View {
     }
 }
 
+private enum SidebarSection: String {
+    case folders, notes
+}
+
 struct Sidebar: View {
     @EnvironmentObject private var state: AppState
+    @AppStorage("sidebarSection") private var section = SidebarSection.folders
     @State private var archiveExpanded = false
+    @State private var fileSearch = ""
+    @State private var noteSearch = ""
+    @State private var collapsedSearchFolders: Set<URL> = []
 
     private var selection: Binding<URL?> {
         Binding(get: { state.selected }, set: { if let url = $0 { state.openIfFile(url) } })
@@ -108,55 +132,131 @@ struct Sidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Папки").font(.headline)
-                Spacer()
-                Button { state.openFolder() } label: {
-                    Label("Добавить папки…", systemImage: "plus").labelStyle(.iconOnly)
+                Picker("Раздел левой панели", selection: $section) {
+                    Text("Папки").tag(SidebarSection.folders)
+                    Text("Заметки").tag(SidebarSection.notes)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Button {
+                    if section == .folders { state.openFolder() }
+                    else {
+                        noteSearch = ""
+                        state.newNote()
+                    }
+                } label: {
+                    Label(section == .folders ? "Добавить папки…" : "Новая заметка", systemImage: "plus")
+                        .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help("Добавить папки (⌘O)")
+                .hoverHint(section == .folders ? state.shortcutHint(for: .openFolders) : "Новая заметка")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
+            searchField
+
             List(selection: selection) {
-                if state.projects.isEmpty && state.archivedFolders.isEmpty {
-                    Text("Добавьте папку с Markdown-файлами.").foregroundStyle(.secondary)
-                }
-                ForEach(state.projects) { project in
-                    SidebarFolderRow(folder: project.root, isProject: true)
-                }
-                if !state.archivedFolders.isEmpty {
-                    DisclosureGroup(isExpanded: $archiveExpanded) {
-                        ForEach(state.archivedFolders, id: \.self) { folder in
-                            HStack {
-                                Label(folder.lastPathComponent, systemImage: "folder")
-                                    .lineLimit(1)
-                                Spacer()
-                                Button { state.addFolders([folder], openFirst: false) } label: {
-                                    Label("Вернуть из архива", systemImage: "arrow.uturn.backward")
-                                        .labelStyle(.iconOnly)
-                                }
-                                .buttonStyle(.borderless)
-                                .help("Вернуть из архива")
-                            }
-                            .help(folder.path)
-                            .contextMenu {
-                                Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
-                                Button("Переименовать…") { state.renameFolder(folder) }
-                                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                                Divider()
-                                Button("Убрать из списка") { state.removeFolderFromSidebar(folder) }
-                                Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder) }
-                            }
-                        }
-                    } label: {
-                        Label("Архив", systemImage: "archivebox")
-                    }
-                }
+                if section == .folders { folderRows }
+                else { noteRows }
             }
             .listStyle(.sidebar)
         }
+        .onChange(of: fileSearch) { _, _ in collapsedSearchFolders.removeAll() }
+        .onChange(of: section, initial: true) { _, newSection in
+            if newSection == .notes { state.refreshNotes() }
+        }
+    }
+
+    @ViewBuilder private var folderRows: some View {
+        let query = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let searching = !query.isEmpty
+        let roots = state.projects.compactMap { $0.root.matchingFileNames(query) }
+        if searching && roots.isEmpty {
+            Text("Файлы не найдены").foregroundStyle(.secondary)
+        } else if !searching && state.projects.isEmpty && state.archivedFolders.isEmpty {
+            Text("Добавьте папку с Markdown-файлами.").foregroundStyle(.secondary)
+        }
+        ForEach(roots) { folder in
+            SidebarFolderRow(folder: folder, isProject: true,
+                             collapsedSearchFolders: searching ? $collapsedSearchFolders : nil)
+        }
+        if !searching && !state.archivedFolders.isEmpty {
+            DisclosureGroup(isExpanded: $archiveExpanded) {
+                ForEach(state.archivedFolders, id: \.self) { folder in
+                    HStack {
+                        Label(folder.lastPathComponent, systemImage: "folder")
+                            .lineLimit(1)
+                            .help(folder.path)
+                        Spacer()
+                        Button { state.addFolders([folder], openFirst: false) } label: {
+                            Label("Вернуть из архива", systemImage: "arrow.uturn.backward")
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.borderless)
+                        .hoverHint("Вернуть из архива")
+                    }
+                    .contextMenu {
+                        Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
+                        Button("Переименовать…") { state.renameFolder(folder) }
+                        Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                        Divider()
+                        Button("Убрать из списка") { state.removeFolderFromSidebar(folder) }
+                        Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder) }
+                    }
+                }
+            } label: {
+                Label("Архив", systemImage: "archivebox")
+            }
+        }
+    }
+
+    @ViewBuilder private var noteRows: some View {
+        let query = noteSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = state.notes.filter { query.isEmpty || $0.title.localizedStandardContains(query) }
+        if matching.isEmpty {
+            Text(query.isEmpty ? "Заметок пока нет" : "Заметки не найдены").foregroundStyle(.secondary)
+        }
+        ForEach(matching) { note in
+            Label(note.title, systemImage: "note.text")
+                .lineLimit(1)
+                .tag(note.id)
+                .contextMenu {
+                    Button("Переименовать…") { state.renameNote(note) }
+                    Divider()
+                    Button("Переместить в Корзину…", role: .destructive) { state.trashNote(note) }
+                }
+        }
+    }
+
+    private var searchField: some View {
+        let search = section == .folders ? $fileSearch : $noteSearch
+        return HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(section == .folders ? "Поиск по файлам" : "Поиск по заметкам", text: search)
+                .textFieldStyle(.plain)
+                .onExitCommand { search.wrappedValue = "" }
+            if !search.wrappedValue.isEmpty {
+                Button { search.wrappedValue = "" } label: {
+                    Label("Очистить поиск", systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .hoverHint("Очистить поиск")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary)
+                .allowsHitTesting(false)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 }
 
@@ -164,19 +264,27 @@ private struct SidebarFolderRow: View {
     @EnvironmentObject private var state: AppState
     let folder: FileNode
     var isProject = false
+    var collapsedSearchFolders: Binding<Set<URL>>? = nil
 
     private var expanded: Binding<Bool> {
-        Binding(get: { state.isFolderExpanded(folder.id, byDefault: isProject) },
-                set: { state.setFolderExpanded(folder.id, $0) })
+        if let collapsedSearchFolders {
+            return Binding(get: { !collapsedSearchFolders.wrappedValue.contains(folder.id) }, set: { expanded in
+                if expanded { collapsedSearchFolders.wrappedValue.remove(folder.id) }
+                else { collapsedSearchFolders.wrappedValue.insert(folder.id) }
+            })
+        }
+        return Binding(get: { state.isFolderExpanded(folder.id, byDefault: isProject) },
+                       set: { state.setFolderExpanded(folder.id, $0) })
     }
 
     var body: some View {
         DisclosureGroup(isExpanded: expanded) {
             ForEach(folder.children ?? []) { node in
                 if node.isDirectory {
-                    SidebarFolderRow(folder: node)
+                    SidebarFolderRow(folder: node, collapsedSearchFolders: collapsedSearchFolders)
                 } else {
-                    Label(node.id.deletingPathExtension().lastPathComponent, systemImage: "text.document")
+                    Label(collapsedSearchFolders == nil ? node.id.deletingPathExtension().lastPathComponent : node.name,
+                          systemImage: "text.document")
                         .lineLimit(1)
                         .tag(node.id)
                         .help(node.id.path)
@@ -186,7 +294,7 @@ private struct SidebarFolderRow: View {
             Label(folder.name, systemImage: expanded.wrappedValue ? "folder.fill" : "folder")
                 .lineLimit(1)
                 .fontWeight(isProject ? .semibold : .regular)
-                .help(folder.id.path)
+                .hoverHint(folder.id.path)
                 .contextMenu {
                     Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
                     Button("Переименовать…") { state.renameFolder(folder.id) }
@@ -211,23 +319,34 @@ struct EditorPane: View {
         VStack(spacing: 0) {
             TabStrip()
             Divider()
-            EditorWebView(editor: state.editor)
+            if state.isDocumentFindVisible {
+                DocumentFindBar()
+                Divider()
+            }
+            if state.activeTab == nil {
+                ContentUnavailableView("Нет открытых документов", systemImage: "doc")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                EditorWebView(editor: state.editor)
+            }
             Divider()
             HStack(spacing: 14) {
-                Text("\(state.words) слов")
-                Text("\(state.markdown.count) символов")
-                Text("≈ \(max(1, state.words / 200)) мин чтения")
-                Text(state.mode.title)
+                if state.activeTab != nil {
+                    Text("\(state.words) слов")
+                    Text("\(state.markdown.count) символов")
+                    Text("≈ \(max(1, state.words / 200)) мин чтения")
+                    Text(state.mode.title)
+                }
                 Spacer()
                 if state.isDirty { Label("не сохранено", systemImage: "circle.fill").labelStyle(.titleAndIcon) }
-                Text(state.activeTab?.isDemo == true ? "демо" : "UTF-8 · Markdown")
+                if let tab = state.activeTab { Text(tab.isDemo ? "демо" : tab.isNote ? "Заметка" : "UTF-8 · Markdown") }
                 if let badge = updater.badge {
                     Button { updater.showSheet = true } label: {
                         Label(badge, systemImage: "arrow.down.circle")
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.accentColor)
-                    .help("Подробности и установка обновления")
+                    .hoverHint("Подробности и установка обновления")
                 }
             }
             .font(.caption)
@@ -235,6 +354,54 @@ struct EditorPane: View {
             .padding(.horizontal, 12)
             .frame(height: 24)
         }
+    }
+}
+
+private struct DocumentFindBar: View {
+    @EnvironmentObject private var state: AppState
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Найти в документе", text: $state.documentFindQuery)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .onKeyPress(keys: [.return], phases: .down) { keyPress in
+                    state.moveDocumentFind(by: keyPress.modifiers.contains(.shift) ? -1 : 1)
+                    return .handled
+                }
+                .onSubmit { state.moveDocumentFind(by: 1) }
+
+            if !state.documentFindQuery.isEmpty, let result = state.documentFindResult {
+                Text(result.total == 0 ? "Не найдено" : "\(result.position) из \(result.total)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            Group {
+                Button { state.moveDocumentFind(by: -1) } label: {
+                    Label("Предыдущее совпадение", systemImage: "chevron.up").labelStyle(.iconOnly)
+                }
+                .hoverHint("Предыдущее совпадение (⇧↩)")
+                Button { state.moveDocumentFind(by: 1) } label: {
+                    Label("Следующее совпадение", systemImage: "chevron.down").labelStyle(.iconOnly)
+                }
+                .hoverHint("Следующее совпадение (↩)")
+            }
+            .disabled((state.documentFindResult?.total ?? 0) == 0)
+
+            Button { state.closeDocumentFind() } label: {
+                Label("Закрыть поиск", systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .hoverHint("Закрыть поиск (Esc)")
+        }
+        .buttonStyle(.bordered)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .onChange(of: state.documentFindFocus, initial: true) { _, _ in searchFocused = true }
     }
 }
 
@@ -303,7 +470,7 @@ struct ToolButton: View {
         }
         .buttonStyle(.bordered)
         .tint(state.activeMarks.contains(tool.id) ? Color.accentColor : nil)
-        .help(tool.help)
+        .hoverHint(tool.help)
     }
 }
 
@@ -315,7 +482,7 @@ private struct InspectorToolGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
             ForEach(tools) { ToolButton(tool: $0, onPick: onPick) }
         }
-        .disabled(state.mode == .read)
+        .disabled(state.mode == .read || state.activeTabID == nil)
     }
 }
 
@@ -325,7 +492,7 @@ struct TocList: View {
 
     var body: some View {
         if state.toc.isEmpty {
-            Text("В документе нет заголовков")
+            Text(state.activeTabID == nil ? "Нет открытого документа" : "В документе нет заголовков")
                 .font(.callout)
                 .foregroundStyle(.tertiary)
                 .padding(12)
@@ -376,8 +543,7 @@ struct InspectorPane: View {
             }
             if state.collapsedInspectorSections.contains(.contents) { Spacer(minLength: 0) }
             Divider()
-            SettingsButton()
-                .padding(10)
+            InspectorFooter()
         }
     }
 
@@ -388,6 +554,8 @@ struct InspectorPane: View {
             Label("Добавить диаграмму", systemImage: "plus")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .disabled(state.activeTabID == nil)
+        .hoverHint("Выбрать тип диаграммы")
         .padding(10)
     }
 
@@ -407,7 +575,7 @@ struct InspectorPane: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(isCollapsed ? "Свёрнуто" : "Развёрнуто")
-        .help(isCollapsed ? "Развернуть раздел" : "Свернуть раздел")
+        .hoverHint(isCollapsed ? "Развернуть раздел" : "Свернуть раздел")
     }
 }
 
@@ -432,8 +600,7 @@ struct CompactInspector: View {
             }
             if state.compactToolsCollapsed { Spacer(minLength: 0) }
             Divider()
-            SettingsButton(compact: true)
-                .padding(8)
+            InspectorFooter(compact: true)
         }
     }
 
@@ -446,7 +613,7 @@ struct CompactInspector: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 4) {
                     ForEach(tools) { ToolButton(tool: $0) }
-                        .disabled(state.mode == .read)
+                        .disabled(state.mode == .read || state.activeTabID == nil)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 10)
@@ -469,7 +636,7 @@ struct CompactInspector: View {
                     } label: {
                         Label("Развернуть", systemImage: "arrow.up.left.and.arrow.down.right")
                     }
-                    .help("Развернуть инструменты в панели")
+                    .hoverHint("Развернуть инструменты в панели")
                 }
                 InspectorToolGrid { showToolsPopover = false }
                     .environmentObject(state)
@@ -499,7 +666,8 @@ struct CompactInspector: View {
                 .frame(maxWidth: .infinity, minHeight: 20)
         }
         .menuIndicator(.hidden)
-        .help("Добавить диаграмму")
+        .disabled(state.activeTabID == nil)
+        .hoverHint("Добавить диаграмму")
         .padding(8)
     }
 
@@ -510,8 +678,38 @@ struct CompactInspector: View {
                 .frame(maxWidth: .infinity, minHeight: 20)
         }
         .buttonStyle(.bordered)
-        .help(title)
+        .hoverHint(title)
         .padding(8)
+    }
+}
+
+private struct InspectorFooter: View {
+    @EnvironmentObject private var state: AppState
+    var compact = false
+
+    var body: some View {
+        VStack(spacing: 5) {
+            outputButton("Печать", symbol: "printer", action: .print)
+            outputButton("Экспорт PDF", symbol: "square.and.arrow.up", action: .pdf)
+            SettingsButton(compact: compact)
+        }
+        .padding(compact ? 8 : 10)
+    }
+
+    private func outputButton(_ title: String, symbol: String, action: DocumentOutputAction) -> some View {
+        Button { state.outputDocument(action) } label: {
+            if compact {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .frame(maxWidth: .infinity, minHeight: 20)
+            } else {
+                Label(title, systemImage: symbol)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.bordered)
+        .hoverHint("\(title) (\(state.shortcutBinding(for: action.shortcutAction).label))")
+        .disabled(state.activeTabID == nil || state.isPreparingOutput)
     }
 }
 
@@ -543,7 +741,7 @@ struct TabStrip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Новая вкладка")
+            .hoverHint(state.shortcutHint(for: .newTab))
         }
         // Иначе ScrollView в VStack тянется по высоте и растягивает вкладки на всё окно.
         .fixedSize(horizontal: false, vertical: true)
@@ -559,8 +757,12 @@ struct TabChip: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            if tab.isNote {
+                Image(systemName: "note.text").foregroundStyle(.secondary)
+            }
             Text(tab.title)
                 .lineLimit(1)
+                .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
                 .foregroundStyle(active ? .primary : .secondary)
             if tab.isDirty {
                 Circle()
@@ -574,7 +776,7 @@ struct TabChip: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            .help("Закрыть вкладку (⌘W)")
+            .hoverHint(state.shortcutHint(for: .closeTab))
         }
         .font(.callout)
         .padding(.horizontal, 12)
@@ -597,6 +799,5 @@ struct TabChip: View {
             Button("Закрыть") { state.closeTab(tab.id) }
             Button("Закрыть остальные") { state.closeOtherTabs(tab.id) }
         }
-        .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
     }
 }
