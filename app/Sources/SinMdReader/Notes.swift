@@ -11,7 +11,7 @@ struct NotesStore {
 
     func contains(_ url: URL) -> Bool {
         url.pathExtension.lowercased() == "md" &&
-            url.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path
+            url.deletingLastPathComponent().resolvingSymlinksInPath().path == directory.resolvingSymlinksInPath().path
     }
 
     func list() throws -> [Note] {
@@ -24,7 +24,7 @@ struct NotesStore {
             return entries.compactMap { url -> Note? in
                 guard contains(url), let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                       values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
-                return Note(id: url)
+                return Note(id: url.resolvingSymlinksInPath())
             }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
@@ -40,7 +40,7 @@ struct NotesStore {
             let url = fileURL(title: title)
             do {
                 try Data().write(to: url, options: .withoutOverwriting)
-                return Note(id: url)
+                return Note(id: url.resolvingSymlinksInPath())
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 number += 1
             }
@@ -56,7 +56,7 @@ struct NotesStore {
         if destination.path != note.id.path {
             try FileManager.default.moveItem(at: note.id, to: destination)
         }
-        return Note(id: destination)
+        return Note(id: destination.resolvingSymlinksInPath())
     }
 
     private func fileURL(title: String) -> URL {

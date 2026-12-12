@@ -184,12 +184,15 @@ final class AppState: ObservableObject {
         }
         if let title = binding.conflictingMenuTitle(in: NSApp.mainMenu) { return title }
         shortcutOverrides[action.rawValue] = binding == action.defaultBinding ? nil : binding
+        binding.apply(toTitle: action.title, in: NSApp.mainMenu)
         saveShortcuts()
         return nil
     }
 
     func resetShortcuts() {
+        let changed = ShortcutAction.allCases.filter { shortcutOverrides[$0.rawValue] != nil }
         shortcutOverrides.removeAll()
+        for action in changed { action.defaultBinding.apply(toTitle: action.title, in: NSApp.mainMenu) }
         saveShortcuts()
     }
 

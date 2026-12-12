@@ -123,13 +123,21 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     @MainActor
     func printableHTML(documentID: UUID, title: String) async throws -> String {
         guard ready else { throw DocumentOutputError.editorNotReady }
-        let value = try await webView.callAsyncJavaScript(
-            "return await sinmd.printableHTML(documentID, title)",
-            arguments: ["documentID": documentID.uuidString, "title": title],
-            in: nil, in: .page
-        )
-        guard let html = value as? String, !html.isEmpty else { throw DocumentOutputError.missingDocument }
-        return html
+        return try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(
+                "return await sinmd.printableHTML(documentID, title)",
+                arguments: ["documentID": documentID.uuidString, "title": title],
+                in: nil, in: .page,
+                completionHandler: { result in
+                    continuation.resume(with: result.flatMap { value in
+                        guard let html = value as? String, !html.isEmpty else {
+                            return .failure(DocumentOutputError.missingDocument)
+                        }
+                        return .success(html)
+                    })
+                }
+            )
+        }
     }
 
     // MARK: Messages from the page

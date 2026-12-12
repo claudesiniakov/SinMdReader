@@ -115,13 +115,13 @@ extension AppState {
                 continuation.resume(returning: value as? String ?? "")
             }
         }
-        expect(fontSizes == "20px,20px,17.5px", "размер шрифта применяется ко всем трём режимам")
+        expect(fontSizes == "20px,20px,17.5px", "размер шрифта применяется ко всем трём режимам (получено \(fontSizes))")
         setDocumentFontSize(AppState.defaultDocumentFontSize)
 
         // A folder with one file, opened as a project.
         let dir = URL(fileURLWithPath: "/tmp/sinmd-check", isDirectory: true)
         let file = dir.appendingPathComponent("Проверка.md")
-        let original = "# Проверка\n\nПервый абзац.\n\n## Второй раздел\n\n```mermaid\nflowchart LR\n  A[Старт] --> B[Финиш]\n```\n"
+        let original = "# Проверка\n\nПервый маркер поиска.\n\n## Второй раздел\n\nВторой маркер поиска.\n\n```mermaid\nflowchart LR\n  A[Старт] --> B[Финиш]\n```\n"
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? original.write(to: file, atomically: true, encoding: .utf8)
         addFolders([dir], openFirst: false)
@@ -238,9 +238,10 @@ extension AppState {
             panel = state
             await pause(0.8)
             // То же действие, что у кнопки: щелчок без VoiceOver по SwiftUI-кнопке не нажать.
+            let before = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
             showSettings()
             await pause(1.0)
-            let settings = NSApp.windows.first { $0.isVisible && $0 !== mainWindow() && $0.title.contains("Настройки") }
+            let settings = NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !before.contains($0.windowNumber) }
             NSLog("check-debug: окна %@", NSApp.windows.filter(\.isVisible).map { "«\($0.title)»" }.joined(separator: ", "))
             expect(openSettingsAction != nil && settings != nil, "«Настройки» (\(state.title.lowercased()) панель) открывают окно настроек")
             if state == .open, let settings { shootWindow(settings, name: "settings") }
@@ -327,7 +328,7 @@ extension AppState {
                "горячие клавиши: ⌘F — поиск в документе")
         expect(assignShortcut(ShortcutAction.save.defaultBinding, to: .newTab) == ShortcutAction.save.title,
                "горячие клавиши: занятое сочетание не переназначается")
-        let customShortcut = ShortcutBinding("7", flags: [.command, .control, .option])
+        let customShortcut = ShortcutBinding("k", flags: [.command, .control, .option])
         expect(assignShortcut(customShortcut, to: .newTab) == nil,
                "горячие клавиши: свободное сочетание назначается")
         await pause(0.5)
@@ -417,7 +418,7 @@ extension AppState {
         }
         newNote()
         guard let note = notes.first, activeTab?.isNote == true, currentFile == note.id else {
-            expect(false, "заметки: новая заметка открывается в редакторе и появляется в списке")
+            expect(false, "заметки: новая заметка открывается в редакторе и появляется в списке (список \(notes.count), \(message ?? "без ошибки"))")
             return
         }
         await pause(0.5)
@@ -446,11 +447,12 @@ extension AppState {
 
     private func checkDocumentFind(_ expect: (Bool, String) -> Void) async {
         showDocumentFind()
-        documentFindQuery = "АБЗАЦ"
+        documentFindQuery = "МАРКЕР ПОИСКА"
         for mode in [EditorMode.read, .wysiwyg, .source] {
             setMode(mode)
             await pause(0.5)
-            expect(documentFindResult?.total == 2, "поиск в режиме «\(mode.title)» находит оба совпадения без учёта регистра")
+            expect(documentFindResult?.total == 2,
+                   "поиск в режиме «\(mode.title)» находит оба совпадения без учёта регистра (найдено \(documentFindResult?.total ?? -1))")
         }
         moveDocumentFind(by: -1)
         await pause(0.5)
@@ -506,7 +508,9 @@ extension AppState {
             expect(projects.count == count + 2, "панель: несколько папок сразу, без дублей")
             let tree = Files.scan(folder)
             let results = tree.matchingFileNames("фАЙЛ.MD")
-            expect(results?.children?.map(\.id) == [subfolder] && results?.children?.first?.children?.map(\.id) == [file],
+            let branches = results?.children?.map { $0.id.resolvingSymlinksInPath().path }
+            let matches = results?.children?.first?.children?.map { $0.id.resolvingSymlinksInPath().path }
+            expect(branches == [subfolder.resolvingSymlinksInPath().path] && matches == [file.resolvingSymlinksInPath().path],
                    "поиск файлов: регистр не важен, остаются совпавший файл и путь к нему")
             expect(tree.matchingFileNames("нет совпадений") == nil && tree.matchingFileNames("") == tree,
                    "поиск файлов: пустой результат и восстановление полного дерева")

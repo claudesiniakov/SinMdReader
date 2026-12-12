@@ -127,6 +127,17 @@ struct ShortcutBinding: Codable, Equatable {
         }
         return nil
     }
+
+    @MainActor
+    func apply(toTitle title: String, in menu: NSMenu?) {
+        for item in menu?.items ?? [] {
+            if item.title == title {
+                item.keyEquivalent = key
+                item.keyEquivalentModifierMask = flags
+            }
+            apply(toTitle: title, in: item.submenu)
+        }
+    }
 }
 
 struct ShortcutSettingsView: View {
