@@ -468,8 +468,8 @@ extension AppState {
     }
 
     private func checkPDFOutput(_ expect: (Bool, String) -> Void) async {
-        guard let activeTabID, let window = mainWindow() else {
-            expect(false, "экспорт PDF: есть открытый документ и окно")
+        guard let activeTabID else {
+            expect(false, "экспорт PDF: есть открытый документ")
             return
         }
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
@@ -480,7 +480,7 @@ extension AppState {
                    "экспорт PDF: готовое оформление с диаграммой из режима Markdown")
             let output = DocumentOutput(resourceRoot: Res.web)
             try await output.load(html)
-            try await output.exportPDF(title: "Проверка PDF", to: destination, from: window)
+            try await output.exportPDF(to: destination)
             let pdf = PDFDocument(url: destination)
             expect((pdf?.pageCount ?? 0) > 0 && pdf?.string?.contains("Второй раздел") == true,
                    "экспорт PDF: сохранён PDF с текстом документа")

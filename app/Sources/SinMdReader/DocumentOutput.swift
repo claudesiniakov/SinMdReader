@@ -50,7 +50,9 @@ final class DocumentOutput: NSObject, WKNavigationDelegate {
         webView = WKWebView(frame: frame, configuration: configuration)
         renderWindow = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
-        renderWindow.contentView = webView
+        let container = NSView(frame: frame)
+        container.addSubview(webView)
+        renderWindow.contentView = container
         webView.navigationDelegate = self
     }
 
@@ -77,28 +79,20 @@ final class DocumentOutput: NSObject, WKNavigationDelegate {
         _ = await run(operation, from: window)
     }
 
-    func exportPDF(title: String, to destination: URL, from window: NSWindow) async throws {
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let stagedFile = temp.appendingPathComponent("document.pdf")
-
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.jobDisposition = .save
-        info.isVerticallyCentered = false
-        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL.rawValue] = stagedFile
-        info.isSelectionOnly = false
-        info.dictionary().removeObject(forKey: NSPrintInfo.AttributeKey.firstPage.rawValue)
-        info.dictionary().removeObject(forKey: NSPrintInfo.AttributeKey.lastPage.rawValue)
-        let operation = makeOperation(title: title, info: info)
-        operation.showsPrintPanel = false
-        operation.showsProgressPanel = false
-
-        guard await run(operation, from: window),
-              let data = try? Data(contentsOf: stagedFile, options: .mappedIfSafe),
-              data.starts(with: Data("%PDF-".utf8)) else {
-            throw DocumentOutputError.exportFailed
+    func exportPDF(to destination: URL) async throws {
+        let height: Double = try await withCheckedThrowingContinuation { continuation in
+            webView.evaluateJavaScript("document.querySelector('.prose')?.getBoundingClientRect().bottom") { value, error in
+                if let error { continuation.resume(throwing: error) }
+                else if let height = value as? Double, height.isFinite { continuation.resume(returning: height) }
+                else { continuation.resume(throwing: DocumentOutputError.pageNotReady) }
+            }
         }
+        let size = CGSize(width: webView.bounds.width, height: max(1, ceil(height)))
+        webView.setFrameSize(size)
+        let configuration = WKPDFConfiguration()
+        configuration.rect = CGRect(origin: .zero, size: size)
+        let data = try await webView.pdf(configuration: configuration)
+        guard data.starts(with: Data("%PDF-".utf8)) else { throw DocumentOutputError.exportFailed }
         try data.write(to: destination, options: .atomic)
     }
 

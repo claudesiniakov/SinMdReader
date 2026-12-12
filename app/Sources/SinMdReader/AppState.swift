@@ -454,7 +454,7 @@ final class AppState: ObservableObject {
                 try await output.load(html)
                 guard window.isVisible else { return }
                 if let destination {
-                    try await output.exportPDF(title: title, to: destination, from: window)
+                    try await output.exportPDF(to: destination)
                     message = "PDF сохранён"
                 } else {
                     await output.printDocument(title: title, from: window)
