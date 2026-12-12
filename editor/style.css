@@ -75,7 +75,7 @@ html, body {
 }
 
 .scroll { height: 100%; overflow: auto; }
-.prose { max-width: 820px; margin: 0 auto; padding: 28px 44px 40vh; }
+.prose { max-width: 820px; margin: 0 auto; padding: 28px 44px 40vh; font-size: var(--document-font-size); }
 .prose .ProseMirror { outline: none; }
 .prose > * + *, .prose .ProseMirror > * + * { margin-top: 0.75em; }
 .prose p { margin: 0; }

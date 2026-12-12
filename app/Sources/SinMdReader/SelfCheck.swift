@@ -110,13 +110,19 @@ extension AppState {
         expect(!isDirty, "демо-документ не помечен изменённым")
 
         setDocumentFontSize(20)
-        let fontSizes: String = await withCheckedContinuation { continuation in
-            editor.webView.evaluateJavaScript("['#preview', '#wysiwyg', '#source .cm-editor'].map(selector => getComputedStyle(document.querySelector(selector)).fontSize).join(',')") { value, _ in
-                continuation.resume(returning: value as? String ?? "")
+        for (mode, selector, expected) in [(EditorMode.read, "#preview", "20px"),
+                                           (.wysiwyg, "#wysiwyg .ProseMirror", "20px"),
+                                           (.source, "#source .cm-editor", "17.5px")] {
+            setMode(mode)
+            let size: String = await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("getComputedStyle(document.querySelector(\(jsString(selector)))).fontSize") { value, _ in
+                    continuation.resume(returning: value as? String ?? "")
+                }
             }
+            expect(size == expected, "размер шрифта в режиме «\(mode.title)» (получено \(size))")
         }
-        expect(fontSizes == "20px,20px,17.5px", "размер шрифта применяется ко всем трём режимам (получено \(fontSizes))")
         setDocumentFontSize(AppState.defaultDocumentFontSize)
+        setMode(.read)
 
         // A folder with one file, opened as a project.
         let dir = URL(fileURLWithPath: "/tmp/sinmd-check", isDirectory: true)
