@@ -26,11 +26,28 @@ enum SidebarTextSize: String, CaseIterable {
     }
 }
 
+enum SidebarDensity: String, CaseIterable {
+    case regular, compact
+
+    static let defaultsKey = "sidebarDensity"
+
+    var title: String {
+        switch self {
+        case .regular: "Обычная"
+        case .compact: "Компактная"
+        }
+    }
+
+    var indent: CGFloat { self == .compact ? 13 : 16 }
+    var iconFont: Font? { self == .compact ? .system(size: 12) : nil }
+}
+
 /// Окно «Настройки» (⌘, или кнопка внизу правой панели): то же, что в меню, в одном месте.
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var updater: Updater
     @AppStorage(SidebarTextSize.defaultsKey) private var sidebarTextSize = SidebarTextSize.regular
+    @AppStorage(SidebarDensity.defaultsKey) private var sidebarDensity = SidebarDensity.compact
 
     var body: some View {
         TabView(selection: $state.settingsTab) {
@@ -60,6 +77,12 @@ struct SettingsView: View {
                 Picker("Шрифт левой панели", selection: $sidebarTextSize) {
                     ForEach(SidebarTextSize.allCases, id: \.self) { size in
                         Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Picker("Плотность левой панели", selection: $sidebarDensity) {
+                    ForEach(SidebarDensity.allCases, id: \.self) { density in
+                        Text(density.title).tag(density)
                     }
                 }
                 .pickerStyle(.segmented)

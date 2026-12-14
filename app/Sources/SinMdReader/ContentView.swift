@@ -135,6 +135,7 @@ struct Sidebar: View {
     @EnvironmentObject private var state: AppState
     @AppStorage("sidebarSection") private var section = SidebarSection.folders
     @AppStorage(SidebarTextSize.defaultsKey) private var textSize = SidebarTextSize.regular
+    @AppStorage(SidebarDensity.defaultsKey) private var density = SidebarDensity.compact
     @State private var archiveExpanded = false
     @State private var fileSearch = ""
     @State private var noteSearch = ""
@@ -182,12 +183,12 @@ struct Sidebar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            searchField
-                .font(textSize.font)
             SidebarTagFilter(tags: state.documentTags.definitions,
                              selected: section == .folders ? $selectedTagIDs : $selectedNoteTagIDs,
-                             textFont: textSize.font)
-                .id(section)
+                             textFont: textSize.font) {
+                searchField.font(textSize.font)
+            }
+            .id(section)
 
             ScrollViewReader { reader in
                 List(selection: selection) {
@@ -197,7 +198,8 @@ struct Sidebar: View {
                 .listStyle(.sidebar)
                 .font(textSize.font)
                 .transformEnvironment(\.defaultMinListRowHeight) { height in
-                    if textSize == .large { height = max(height, 28) }
+                    if density == .compact { height = textSize == .large ? 28 : 24 }
+                    else if textSize == .large { height = max(height, 28) }
                 }
                 .task(id: state.sidebarReveal) {
                     guard let file = state.sidebarReveal else { return }
@@ -255,10 +257,11 @@ struct Sidebar: View {
             DisclosureGroup(isExpanded: $archiveExpanded) {
                 ForEach(state.archivedFolders, id: \.self) { folder in
                     HStack {
-                        SidebarName(folder.lastPathComponent, systemImage: "folder", font: textSize.font)
-                            .help(folder.path)
-                        Spacer()
-                        SidebarTagMarkers(matches: state.documentTags.matches(at: folder))
+                        SidebarTaggedRow(matches: state.documentTags.matches(at: folder)) {
+                            SidebarName(folder.lastPathComponent, systemImage: "folder",
+                                        font: textSize.font, density: density)
+                                .help(folder.path)
+                        }
                         Button { state.addFolders([folder], openFirst: false) } label: {
                             Label("Вернуть из архива", systemImage: "arrow.uturn.backward")
                                 .labelStyle(.iconOnly)
@@ -319,21 +322,20 @@ struct Sidebar: View {
                 if node.isDirectory {
                     let isProject = !isNotes && row.depth == 0
                     SidebarFolderRow(folder: node, depth: row.depth, isProject: isProject, isNotes: isNotes,
-                                     textFont: textSize.font,
+                                     textFont: textSize.font, density: density,
                                      expanded: expansion(for: node.id, defaultExpanded: isProject,
                                                          duringSearch: collapsedSearchFolders),
                                      resetNoteFilters: resetNoteFilters)
                 } else if isNotes {
-                    SidebarNoteRow(note: Note(id: node.id), textFont: textSize.font, depth: row.depth)
+                    SidebarNoteRow(note: Note(id: node.id), textFont: textSize.font, depth: row.depth, density: density)
                 } else {
-                    HStack {
+                    SidebarTaggedRow(matches: state.documentTags.matches(at: node.id),
+                                     isSelected: state.selected == node.id) {
                         SidebarName(showExtensions ? node.name : node.id.deletingPathExtension().lastPathComponent,
-                                    systemImage: "text.document", font: textSize.font)
+                                    systemImage: "text.document", font: textSize.font, density: density)
                             .help(node.id.path)
-                        Spacer(minLength: 4)
-                        SidebarTagMarkers(matches: state.documentTags.matches(at: node.id))
                     }
-                    .modifier(SidebarTreeIndent(depth: row.depth))
+                    .modifier(SidebarTreeIndent(depth: row.depth, density: density))
                     .tag(node.id)
                     .id(node.id)
                     .contextMenu {
@@ -371,29 +373,24 @@ struct Sidebar: View {
             RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary)
                 .allowsHitTesting(false)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 6)
     }
 }
 
 private struct SidebarTreeIndent: ViewModifier {
-    @Environment(\.defaultMinListRowHeight) private var minimumRowHeight
-    static let step: CGFloat = 16
     let depth: Int
+    let density: SidebarDensity
     var showsDisclosure = false
 
     func body(content: Content) -> some View {
         content
-            .padding(.leading, CGFloat(depth + (showsDisclosure ? 0 : 1)) * Self.step)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, minHeight: minimumRowHeight, alignment: .leading)
+            .padding(.leading, CGFloat(depth + (showsDisclosure ? 0 : 1)) * density.indent)
             .overlay(alignment: .leading) {
                 HStack(spacing: 0) {
                     ForEach(0..<depth, id: \.self) { _ in
                         Rectangle()
                             .fill(Color.secondary.opacity(0.25))
                             .frame(width: 1)
-                            .frame(width: Self.step)
+                            .frame(width: density.indent)
                     }
                 }
                 .allowsHitTesting(false)
@@ -404,22 +401,48 @@ private struct SidebarTreeIndent: ViewModifier {
     }
 }
 
+private struct SidebarTaggedRow<RowLabel: View>: View {
+    @Environment(\.defaultMinListRowHeight) private var minimumRowHeight
+    @State private var isHovered = false
+    let matches: [DocumentTagMatch]
+    var isSelected = false
+    @ViewBuilder let label: () -> RowLabel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            label()
+            Spacer(minLength: 4)
+            SidebarTagMarkers(matches: isHovered || isSelected ? matches : matches.filter(\.isDirect))
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, minHeight: minimumRowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct SidebarName: View {
     let name: String
     let symbol: String
     let font: Font?
+    let density: SidebarDensity
 
-    init(_ name: String, systemImage: String, font: Font?) {
+    init(_ name: String, systemImage: String, font: Font?, density: SidebarDensity) {
         self.name = name
         symbol = systemImage
         self.font = font
+        self.density = density
     }
 
     var body: some View {
         Label {
             Text(verbatim: name).font(font).lineLimit(1)
         } icon: {
-            Image(systemName: symbol)
+            if let iconFont = density.iconFont {
+                Image(systemName: symbol).font(iconFont)
+            } else {
+                Image(systemName: symbol)
+            }
         }
     }
 }
@@ -429,14 +452,13 @@ private struct SidebarNoteRow: View {
     let note: Note
     let textFont: Font?
     let depth: Int
+    let density: SidebarDensity
 
     var body: some View {
-        HStack {
-            SidebarName(note.title, systemImage: "note.text", font: textFont)
-            Spacer(minLength: 4)
-            SidebarTagMarkers(matches: state.documentTags.matches(at: note.id, inheriting: false))
+        SidebarTaggedRow(matches: state.documentTags.matches(at: note.id, inheriting: false)) {
+            SidebarName(note.title, systemImage: "note.text", font: textFont, density: density)
         }
-        .modifier(SidebarTreeIndent(depth: depth))
+        .modifier(SidebarTreeIndent(depth: depth, density: density))
         .tag(note.id)
         .id(note.id)
         .contextMenu {
@@ -468,6 +490,7 @@ private struct SidebarFolderRow: View {
     let isProject: Bool
     let isNotes: Bool
     let textFont: Font?
+    let density: SidebarDensity
     @Binding var expanded: Bool
     let resetNoteFilters: () -> Void
 
@@ -475,24 +498,23 @@ private struct SidebarFolderRow: View {
         Button {
             expanded.toggle()
         } label: {
-            HStack(spacing: 0) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: SidebarTreeIndent.step)
-                    .accessibilityHidden(true)
-                SidebarName(folder.name, systemImage: expanded ? "folder.fill" : "folder",
-                            font: textFont)
-                    .fontWeight(isProject ? .semibold : .regular)
-                    .hoverHint(folder.id.path)
-                Spacer(minLength: 4)
-                if !isNotes { SidebarTagMarkers(matches: state.documentTags.matches(at: folder.id)) }
+            SidebarTaggedRow(matches: isNotes ? [] : state.documentTags.matches(at: folder.id)) {
+                HStack(spacing: 0) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: density.indent)
+                        .accessibilityHidden(true)
+                    SidebarName(folder.name, systemImage: expanded ? "folder.fill" : "folder",
+                                font: textFont, density: density)
+                        .fontWeight(isProject ? .semibold : .regular)
+                        .hoverHint(folder.id.path)
+                }
             }
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(expanded ? "Развёрнута" : "Свёрнута")
-        .modifier(SidebarTreeIndent(depth: depth, showsDisclosure: true))
+        .modifier(SidebarTreeIndent(depth: depth, density: density, showsDisclosure: true))
         .selectionDisabled()
         .contextMenu {
             if isNotes {
@@ -979,8 +1001,7 @@ private struct InspectorFooter: View {
     }
 }
 
-/// Полоса вкладок над документом: плоские прямоугольные вкладки во всю ширину,
-/// активная — цветом документа и с тонкой акцентной рамкой, точка — несохранённые правки.
+/// Полоса вкладок над документом. Нижняя линия выделяет активную вкладку.
 struct TabStrip: View {
     @EnvironmentObject private var state: AppState
     static let height: CGFloat = 28
@@ -1063,7 +1084,14 @@ struct TabChip: View {
     let tab: DocumentTab
     let active: Bool
 
+    private var tagMatches: [DocumentTagMatch] {
+        guard let file = tab.file else { return [] }
+        let matches = state.documentTags.matches(at: file, inheriting: !tab.isNote)
+        return matches.filter(\.isDirect) + matches.filter { !$0.isDirect }
+    }
+
     var body: some View {
+        let matches = tagMatches
         HStack(spacing: 8) {
             if tab.isNote {
                 Image(systemName: "note.text").foregroundStyle(.secondary)
@@ -1074,9 +1102,11 @@ struct TabChip: View {
                 .frame(maxWidth: active ? 250 : 185, alignment: .leading)
                 .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
                 .foregroundStyle(active ? .primary : .secondary)
+                .fontWeight(active ? .semibold : .regular)
+                .accessibilityAddTraits(active ? .isSelected : [])
                 .draggable(TabDragPayload(id: tab.id))
-            if active, let file = tab.file {
-                TabTagIndicator(matches: state.documentTags.matches(at: file, inheriting: !tab.isNote), isNote: tab.isNote)
+            if active {
+                TabTagIndicator(matches: matches, isNote: tab.isNote)
                     .id(tab.id)
             }
             if tab.isDirty {
@@ -1097,7 +1127,19 @@ struct TabChip: View {
         .padding(.horizontal, 12)
         .frame(height: TabStrip.height)
         .background(isDropTargeted ? Color.accentColor.opacity(0.13) : .clear)
-        .background(active ? Color(nsColor: .textBackgroundColor) : .clear)
+        .overlay(alignment: .leading) {
+            TabTagStripe(matches: matches)
+        }
+        .overlay(alignment: .bottom) {
+            if active {
+                Capsule()
+                    .fill(Color.primary.opacity(0.65))
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(Color.secondary.opacity(0.3))
@@ -1105,8 +1147,8 @@ struct TabChip: View {
                 .allowsHitTesting(false)
         }
         .overlay {
-            if active || isDropTargeted {
-                Rectangle().strokeBorder(Color.accentColor, lineWidth: isDropTargeted ? 2 : 1)
+            if isDropTargeted {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: 2)
                     .allowsHitTesting(false)
             }
         }

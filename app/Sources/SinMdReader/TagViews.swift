@@ -68,50 +68,20 @@ private struct TagLabel: View {
     }
 }
 
-struct SidebarTagFilter: View {
+struct SidebarTagFilter<Search: View>: View {
     let tags: [DocumentTag]
     @Binding var selected: Set<UUID>
     let textFont: Font?
+    @ViewBuilder let search: () -> Search
     @State private var showFilters = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Button { showFilters.toggle() } label: {
-                HStack(spacing: 6) {
-                    Label("Фильтр по тегам", systemImage: "tag")
-                    Image(systemName: "chevron.down").font(.caption2)
-                }
+            HStack(spacing: 6) {
+                search()
+                    .frame(maxWidth: .infinity)
+                filterButton
             }
-            .popover(isPresented: $showFilters, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if tags.isEmpty {
-                        Text("Добавьте тег через контекстное меню.")
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(tags) { tag in
-                                    Toggle(isOn: Binding(get: { selected.contains(tag.id) }, set: {
-                                        if $0 { selected.insert(tag.id) }
-                                        else { selected.remove(tag.id) }
-                                    })) {
-                                        TagLabel(tag: tag, showsTagIcon: true)
-                                    }
-                                    .toggleStyle(.checkbox)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 240)
-                        Button("Сбросить фильтр") { selected.removeAll() }
-                            .disabled(selected.isEmpty)
-                    }
-                }
-                .padding(12)
-                .frame(width: 240)
-            }
-            .hoverHint("Фильтр по тегам")
             if !selected.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
@@ -140,6 +110,50 @@ struct SidebarTagFilter: View {
         .font(textFont ?? .callout)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
+    }
+
+    private var filterButton: some View {
+        Button { showFilters.toggle() } label: {
+            Label("Фильтр по тегам", systemImage: selected.isEmpty ? "tag" : "tag.fill")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(selected.isEmpty ? Color.secondary : Color.accentColor)
+                .frame(minWidth: 28)
+                .padding(.vertical, 6)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(selected.isEmpty ? "Теги не выбраны" : "Выбрано тегов: \(selected.count)")
+        .hoverHint("Фильтр по тегам")
+        .popover(isPresented: $showFilters, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                if tags.isEmpty {
+                    Text("Добавьте тег через контекстное меню.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(tags) { tag in
+                                Toggle(isOn: Binding(get: { selected.contains(tag.id) }, set: {
+                                    if $0 { selected.insert(tag.id) }
+                                    else { selected.remove(tag.id) }
+                                })) {
+                                    TagLabel(tag: tag, showsTagIcon: true)
+                                }
+                                .toggleStyle(.checkbox)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 240)
+                    Button("Сбросить фильтр") { selected.removeAll() }
+                        .disabled(selected.isEmpty)
+                }
+            }
+            .padding(12)
+            .frame(width: 240)
+        }
     }
 }
 
@@ -170,13 +184,34 @@ struct SidebarTagMarkers: View {
     }
 }
 
+struct TabTagStripe: View {
+    let matches: [DocumentTagMatch]
+
+    var body: some View {
+        if !matches.isEmpty {
+            VStack(spacing: 1) {
+                ForEach(matches.prefix(3)) { match in
+                    Capsule()
+                        .fill(match.tag.color.color)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(width: 2)
+            .padding(.vertical, 4)
+            .padding(.leading, 3)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 struct TabTagIndicator: View {
     let matches: [DocumentTagMatch]
     let isNote: Bool
     @State private var showTags = false
 
     var body: some View {
-        if let first = matches.first(where: { $0.isDirect }) ?? matches.first {
+        if let first = matches.first {
             Button { showTags.toggle() } label: {
                 HStack(spacing: 3) {
                     TagIcon(color: first.tag.color)
