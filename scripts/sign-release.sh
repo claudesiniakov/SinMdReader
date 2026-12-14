@@ -25,6 +25,10 @@ ARCHIVE="SinMdReader.zip"
 APPNAME="SinMdReader.app"
 
 [ -r "$KEY" ] || { echo "Нет ключа $KEY" >&2; exit 1; }
+if [[ -n "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
+  source "$(dirname "$0")/release-publish.sh"
+  verify_release_commit
+fi
 
 # Открытый ключ из исходников должен совпадать с ключом подписи: иначе подпись не примет приложение.
 PUB="$(swift scripts/update-key.swift public "$KEY")"
@@ -34,7 +38,7 @@ if ! grep -qF "\"$PUB\"" app/Sources/SinMdReader/Updates.swift; then
 fi
 
 IS_DRAFT="$(gh release view "$TAG" -R "$REPO" --json isDraft -q .isDraft)"
-if [ "$IS_DRAFT" != "true" ]; then
+if [ "$IS_DRAFT" != "true" ] && [[ -z "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
   echo "Релиз $TAG не черновик: CI публикует черновик, подпись его открывает." >&2
   echo "Перевыпуск: перезапустите job release — он вернёт релиз в черновики с новым архивом." >&2
   exit 1
@@ -77,6 +81,10 @@ if [ "$CONFIRM" != "--confirm" ]; then
 fi
 
 swift scripts/update-key.swift sign "$KEY" "$WORK/$ARCHIVE" > "$WORK/$ARCHIVE.sig"
-gh release upload "$TAG" -R "$REPO" "$WORK/$ARCHIVE.sig" --clobber
-gh release edit "$TAG" -R "$REPO" --draft=false --latest
+if [[ -n "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
+  publish_signed_release "$WORK"
+else
+  gh release upload "$TAG" -R "$REPO" "$WORK/$ARCHIVE.sig" --clobber
+  gh release edit "$TAG" -R "$REPO" --draft=false --latest
+fi
 echo "Опубликован $TAG с офлайн-подписью"

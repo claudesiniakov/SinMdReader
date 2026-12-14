@@ -39,6 +39,9 @@ jobs:
           bash -n scripts/build-app.sh
           bash -n scripts/sign-app.sh
           bash -n scripts/sign-release.sh
+          bash -n scripts/sign-release-server.sh
+          bash -n scripts/sign-release-when-ready.sh
+          bash -n scripts/release-publish.sh
           swiftc -parse scripts/update-key.swift
 
       - name: Package SinMdReader.app

@@ -19,9 +19,13 @@ ARCHIVE="SinMdReader.zip"
 APPNAME="SinMdReader.app"
 
 [ -r "$KEY" ] || { echo "Нет ключа $KEY" >&2; exit 1; }
+if [[ -n "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
+  source "$(dirname "$0")/release-publish.sh"
+  verify_release_commit
+fi
 
 IS_DRAFT="$(gh release view "$TAG" -R "$REPO" --json isDraft -q .isDraft)"
-if [ "$IS_DRAFT" != "true" ]; then
+if [ "$IS_DRAFT" != "true" ] && [[ -z "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
   echo "Релиз $TAG не черновик: CI собирает черновик, подпись его открывает." >&2
   exit 1
 fi
@@ -72,6 +76,10 @@ openssl pkeyutl -verify -rawin -pubin -inkey "$WORK/pub.pem" -in "$WORK/$ARCHIVE
 base64 -w0 "$WORK/raw.sig" > "$WORK/$ARCHIVE.sig"
 echo >> "$WORK/$ARCHIVE.sig"
 
-gh release upload "$TAG" -R "$REPO" "$WORK/$ARCHIVE.sig" --clobber
-gh release edit "$TAG" -R "$REPO" --draft=false --latest
+if [[ -n "${SINMD_SIGN_EXPECTED_COMMIT:-}" ]]; then
+  publish_signed_release "$WORK"
+else
+  gh release upload "$TAG" -R "$REPO" "$WORK/$ARCHIVE.sig" --clobber
+  gh release edit "$TAG" -R "$REPO" --draft=false --latest
+fi
 echo "Опубликован $TAG с офлайн-подписью"
