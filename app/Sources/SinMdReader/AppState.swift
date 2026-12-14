@@ -115,6 +115,9 @@ final class AppState: ObservableObject {
     @Published private var folderExpansion: [String: Bool] = [:]
     private let sidebarDefaults: UserDefaults?
     private static let sidebarKey = "sidebarFolders"
+    private static let documentTagsKey = "documentTags"
+    @Published private(set) var documentTags = DocumentTags()
+    @Published var tagTarget: DocumentTagTarget?
     @Published var selected: URL?
     @Published var tabs: [DocumentTab] = []
     @Published var activeTabID: DocumentTab.ID?
@@ -133,9 +136,17 @@ final class AppState: ObservableObject {
     @Published var activeMarks: Set<String> = []
     /// Содержание во всплывающем окне компактной панели.
     @Published var showTocPopover = false
+    private var lastVisiblePanel: PanelState = .open
     @Published var panel = PanelState(rawValue: UserDefaults.standard.string(forKey: "rightPanel") ?? "") ?? .open {
-        didSet { UserDefaults.standard.set(panel.rawValue, forKey: "rightPanel") }
+        didSet {
+            guard panel != oldValue else { return }
+            if panel == .closed { lastVisiblePanel = oldValue }
+            UserDefaults.standard.set(panel.rawValue, forKey: "rightPanel")
+        }
     }
+    // AppKit ещё использует содержимое и ширину колонки во время её скрытия.
+    var inspectorLayout: PanelState { panel == .closed ? lastVisiblePanel : panel }
+
     @Published private(set) var inspectorOrder = InspectorSection.savedOrder(in: .standard) {
         didSet { UserDefaults.standard.set(inspectorOrder.map(\.rawValue), forKey: InspectorSection.orderKey) }
     }
@@ -273,6 +284,10 @@ final class AppState: ObservableObject {
             projects = folders.projects.map { Files.project(at: $0) }
             archivedFolders = folders.archive
             folderExpansion = folders.expansion
+        }
+        if let data = sidebarDefaults?.data(forKey: Self.documentTagsKey),
+           let tags = try? JSONDecoder().decode(DocumentTags.self, from: data) {
+            documentTags = tags
         }
         editor.onChange = { [weak self] id, markdown in self?.updateDocument(id, markdown: markdown) }
         editor.onToc = { [weak self] items in
@@ -633,6 +648,13 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(folders) { sidebarDefaults?.set(data, forKey: Self.sidebarKey) }
     }
 
+    func updateDocumentTags(_ update: (inout DocumentTags) -> Void) {
+        update(&documentTags)
+        if let data = try? JSONEncoder().encode(documentTags) {
+            sidebarDefaults?.set(data, forKey: Self.documentTagsKey)
+        }
+    }
+
     func newSubfolder(in folder: URL) {
         guard let name = askFolderName(title: "Новая подпапка", value: "Новая папка") else { return }
         do {
@@ -658,7 +680,9 @@ final class AppState: ObservableObject {
         guard Files.isVisibleFolderName(name) else { throw CocoaError(.fileWriteInvalidFileName) }
         guard name != folder.lastPathComponent else { return }
         let destination = folder.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+        let tagSource = DocumentTags.path(for: folder)
         try FileManager.default.moveItem(at: folder, to: destination)
+        updateDocumentTags { $0.relocate(from: tagSource, to: DocumentTags.path(for: destination)) }
 
         func relocated(_ url: URL) -> URL { Files.relocating(url, from: folder, to: destination) }
         projects = projects.map { Files.project(at: relocated($0.id)) }
@@ -674,6 +698,31 @@ final class AppState: ObservableObject {
         }
         selected = selected.map(relocated)
         saveSidebar()
+    }
+
+    func renameFile(_ file: URL) {
+        guard let name = askFolderName(title: "Переименовать файл", value: file.deletingPathExtension().lastPathComponent)
+        else { return }
+        do {
+            try renameFile(file, to: name)
+        } catch {
+            message = "Не удалось переименовать файл: \(error.localizedDescription)"
+        }
+    }
+
+    func renameFile(_ file: URL, to name: String) throws {
+        guard Files.isVisibleFolderName(name) else { throw CocoaError(.fileWriteInvalidFileName) }
+        guard name != file.deletingPathExtension().lastPathComponent else { return }
+        let destination = file.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false)
+            .appendingPathExtension(file.pathExtension)
+        let tagSource = DocumentTags.path(for: file)
+        try FileManager.default.moveItem(at: file, to: destination)
+        updateDocumentTags { $0.relocate(from: tagSource, to: DocumentTags.path(for: destination)) }
+        for index in tabs.indices where tabs[index].file.map(DocumentTags.path(for:)) == tagSource {
+            tabs[index].file = destination
+        }
+        if selected.map(DocumentTags.path(for:)) == tagSource { selected = destination }
+        refresh()
     }
 
     func trashFolder(_ folder: URL) {

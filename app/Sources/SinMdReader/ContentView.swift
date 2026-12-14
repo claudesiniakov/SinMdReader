@@ -12,7 +12,8 @@ struct ContentView: View {
     private var panelShown: Binding<Bool> {
         Binding(get: { state.panel != .closed },
                 set: { shown in
-                    if !shown { state.panel = .closed } else if state.panel == .closed { state.panel = .open }
+                    guard shown != (state.panel != .closed) else { return }
+                    state.panel = shown ? .open : .closed
                 })
     }
 
@@ -30,7 +31,7 @@ struct ContentView: View {
         .navigationTitle(state.title)
         .navigationSubtitle(state.subtitle)
         .inspector(isPresented: panelShown) {
-            if state.panel == .compact {
+            if state.inspectorLayout == .compact {
                 CompactInspector()
                     .inspectorColumnWidth(CompactInspector.width)
             } else {
@@ -106,6 +107,9 @@ struct ContentView: View {
                 state.insertDiagram(code, draft: draft)
             }
         }
+        .sheet(item: $state.tagTarget) { target in
+            TagManager(target: target).environmentObject(state)
+        }
         .onAppear {
             state.reopenWindow = { openWindow(id: "main") }
             state.openSettingsAction = { openSettings() }
@@ -123,6 +127,7 @@ struct Sidebar: View {
     @State private var archiveExpanded = false
     @State private var fileSearch = ""
     @State private var noteSearch = ""
+    @State private var selectedTagIDs: Set<UUID> = []
     @State private var collapsedSearchFolders: Set<URL> = []
 
     private var selection: Binding<URL?> {
@@ -155,6 +160,9 @@ struct Sidebar: View {
             .padding(.vertical, 8)
 
             searchField
+            if section == .folders {
+                SidebarTagFilter(tags: state.documentTags.definitions, selected: $selectedTagIDs)
+            }
 
             List(selection: selection) {
                 if section == .folders { folderRows }
@@ -163,6 +171,8 @@ struct Sidebar: View {
             .listStyle(.sidebar)
         }
         .onChange(of: fileSearch) { _, _ in collapsedSearchFolders.removeAll() }
+        .onChange(of: selectedTagIDs) { _, _ in collapsedSearchFolders.removeAll() }
+        .onChange(of: state.documentTags.definitions.map(\.id)) { _, ids in selectedTagIDs.formIntersection(ids) }
         .onChange(of: section, initial: true) { _, newSection in
             if newSection == .notes { state.refreshNotes() }
         }
@@ -170,16 +180,19 @@ struct Sidebar: View {
 
     @ViewBuilder private var folderRows: some View {
         let query = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let searching = !query.isEmpty
-        let roots = state.projects.compactMap { $0.root.matchingFileNames(query) }
+        let searching = !query.isEmpty || !selectedTagIDs.isEmpty
+        let roots = state.projects.compactMap {
+            state.documentTags.filteredTree($0.root, query: query, ids: selectedTagIDs)
+        }
         if searching && roots.isEmpty {
-            Text("Файлы не найдены").foregroundStyle(.secondary)
+            Text(selectedTagIDs.isEmpty ? "Файлы не найдены" : "Нет совпадений").foregroundStyle(.secondary)
         } else if !searching && state.projects.isEmpty && state.archivedFolders.isEmpty {
             Text("Добавьте папку с Markdown-файлами.").foregroundStyle(.secondary)
         }
         ForEach(roots) { folder in
             SidebarFolderRow(folder: folder, isProject: true,
-                             collapsedSearchFolders: searching ? $collapsedSearchFolders : nil)
+                             collapsedSearchFolders: searching ? $collapsedSearchFolders : nil,
+                             showExtensions: !query.isEmpty)
         }
         if !searching && !state.archivedFolders.isEmpty {
             DisclosureGroup(isExpanded: $archiveExpanded) {
@@ -198,6 +211,7 @@ struct Sidebar: View {
                     }
                     .contextMenu {
                         Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
+                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder) }
                         Button("Переименовать…") { state.renameFolder(folder) }
                         Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                         Divider()
@@ -265,6 +279,7 @@ private struct SidebarFolderRow: View {
     let folder: FileNode
     var isProject = false
     var collapsedSearchFolders: Binding<Set<URL>>? = nil
+    var showExtensions = false
 
     private var expanded: Binding<Bool> {
         if let collapsedSearchFolders {
@@ -281,13 +296,18 @@ private struct SidebarFolderRow: View {
         DisclosureGroup(isExpanded: expanded) {
             ForEach(folder.children ?? []) { node in
                 if node.isDirectory {
-                    SidebarFolderRow(folder: node, collapsedSearchFolders: collapsedSearchFolders)
+                    SidebarFolderRow(folder: node, collapsedSearchFolders: collapsedSearchFolders,
+                                     showExtensions: showExtensions)
                 } else {
-                    Label(collapsedSearchFolders == nil ? node.id.deletingPathExtension().lastPathComponent : node.name,
+                    Label(showExtensions ? node.name : node.id.deletingPathExtension().lastPathComponent,
                           systemImage: "text.document")
                         .lineLimit(1)
                         .tag(node.id)
                         .help(node.id.path)
+                        .contextMenu {
+                            Button("Теги…") { state.tagTarget = DocumentTagTarget(url: node.id) }
+                            Button("Переименовать…") { state.renameFile(node.id) }
+                        }
                 }
             }
         } label: {
@@ -297,6 +317,7 @@ private struct SidebarFolderRow: View {
                 .hoverHint(folder.id.path)
                 .contextMenu {
                     Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
+                    Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder.id) }
                     Button("Переименовать…") { state.renameFolder(folder.id) }
                     Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.id]) }
                     Button("Обновить дерево") { state.refresh() }
@@ -717,31 +738,63 @@ private struct InspectorFooter: View {
 /// активная — цветом документа и с тонкой акцентной рамкой, точка — несохранённые правки.
 struct TabStrip: View {
     @EnvironmentObject private var state: AppState
+    private let newTabButtonID = "newTabButton"
+    private let newTabButtonWidth: CGFloat = 32
+
+    private struct NewTabButtonBounds: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    private var newTabButton: some View {
+        Button { state.newTab() } label: {
+            Label("Новая вкладка", systemImage: "plus")
+                .labelStyle(.iconOnly)
+                .frame(width: newTabButtonWidth, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverHint(state.shortcutHint(for: .newTab))
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(state.tabs) { tab in
-                            TabChip(tab: tab, active: tab.id == state.activeTabID)
-                                .id(tab.id)
-                        }
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(state.tabs) { tab in
+                        TabChip(tab: tab, active: tab.id == state.activeTabID)
+                            .id(tab.id)
+                    }
+                    // При прокрутке до конца оставляем место для кнопки за последней вкладкой.
+                    Color.clear
+                        .frame(width: newTabButtonWidth, height: 28)
+                        .anchorPreference(key: NewTabButtonBounds.self, value: .bounds) { $0 }
+                        .id(newTabButtonID)
+                }
+            }
+            .overlayPreferenceValue(NewTabButtonBounds.self) { anchor in
+                GeometryReader { viewport in
+                    if let anchor {
+                        let lastTabEdge = viewport[anchor].minX
+                        let rightEdge = viewport.size.width - newTabButtonWidth
+                        newTabButton
+                            .frame(height: viewport.size.height)
+                            .background(Color(nsColor: .controlBackgroundColor))
+                            .offset(x: max(0, min(lastTabEdge, rightEdge)))
                     }
                 }
-                .onChange(of: state.activeTabID) { _, id in
-                    if let id { proxy.scrollTo(id) }
+            }
+            .onChange(of: state.activeTabID) { _, id in
+                guard let id else { return }
+                if id == state.tabs.last?.id {
+                    proxy.scrollTo(newTabButtonID, anchor: .trailing)
+                } else {
+                    proxy.scrollTo(id)
                 }
             }
-            Divider()
-            Button { state.newTab() } label: {
-                Label("Новая вкладка", systemImage: "plus")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 32, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hoverHint(state.shortcutHint(for: .newTab))
         }
         // Иначе ScrollView в VStack тянется по высоте и растягивает вкладки на всё окно.
         .fixedSize(horizontal: false, vertical: true)
@@ -764,6 +817,10 @@ struct TabChip: View {
                 .lineLimit(1)
                 .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
                 .foregroundStyle(active ? .primary : .secondary)
+            if active, !tab.isNote, let file = tab.file {
+                TabTagIndicator(matches: state.documentTags.matches(at: file))
+                    .id(tab.id)
+            }
             if tab.isDirty {
                 Circle()
                     .fill(.orange)
@@ -796,6 +853,9 @@ struct TabChip: View {
         .contentShape(Rectangle())
         .onTapGesture { state.activate(tab.id) }
         .contextMenu {
+            if !tab.isNote, let file = tab.file {
+                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: file) }
+            }
             Button("Закрыть") { state.closeTab(tab.id) }
             Button("Закрыть остальные") { state.closeOtherTabs(tab.id) }
         }

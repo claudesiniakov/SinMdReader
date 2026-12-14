@@ -6,11 +6,16 @@ struct FileNode: Identifiable, Hashable {
     let isDirectory: Bool
     var children: [FileNode]?
 
-    func matchingFileNames(_ query: String) -> Self? {
-        guard !query.isEmpty else { return self }
-        guard isDirectory else { return name.localizedStandardContains(query) ? self : nil }
-        let matches = (children ?? []).compactMap { $0.matchingFileNames(query) }
-        guard !matches.isEmpty else { return nil }
+    func matchingFileNames(_ query: String, accepts: ((URL) -> Bool)? = nil, inherited: Bool = false) -> Self? {
+        guard !query.isEmpty || accepts != nil else { return self }
+        let accepted = inherited || (accepts?(id) ?? true)
+        guard isDirectory else {
+            return accepted && (query.isEmpty || name.localizedStandardContains(query)) ? self : nil
+        }
+        let matches = (children ?? []).compactMap {
+            $0.matchingFileNames(query, accepts: accepts, inherited: accepted)
+        }
+        guard !matches.isEmpty || (query.isEmpty && accepted) else { return nil }
         var folder = self
         folder.children = matches
         return folder

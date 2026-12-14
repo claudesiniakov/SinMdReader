@@ -223,6 +223,7 @@ extension AppState {
             await pause(1.0)
             widths[state] = editor.webView.frame.width
         }
+        expect(inspectorLayout == .compact, "правая панель: при скрытии компактная панель не расширяется")
         let (wide, narrow, none) = (widths[.open] ?? 0, widths[.compact] ?? 0, widths[.closed] ?? 0)
         expect(wide < narrow && narrow < none,
                "правая панель: ширина редактора \(Int(wide)) / \(Int(narrow)) / \(Int(none))")
@@ -520,6 +521,31 @@ extension AppState {
                    "поиск файлов: регистр не важен, остаются совпавший файл и путь к нему")
             expect(tree.matchingFileNames("нет совпадений") == nil && tree.matchingFileNames("") == tree,
                    "поиск файлов: пустой результат и восстановление полного дерева")
+
+            var work = DocumentTag(name: "Работа", color: .green)
+            let review = DocumentTag(name: "Проверка", color: .orange)
+            updateDocumentTags {
+                $0.save(work)
+                $0.save(review)
+                $0.set(work.id, on: subfolder, assigned: true)
+                $0.set(work.id, on: file, assigned: true)
+                $0.set(review.id, on: otherFile, assigned: true)
+                $0.set(review.id, on: neighbor, assigned: true)
+            }
+            let activeTags: Set<UUID> = [work.id, review.id]
+            let filtered = documentTags.filteredTree(tree, query: "файл", ids: activeTags)
+            expect(documentTags.filteredTree(tree, query: "", ids: activeTags) == tree &&
+                   filtered == results &&
+                   documentTags.filteredTree(tree, query: "заголовок", ids: [work.id]) == nil,
+                   "теги: совпадение любого выбранного тега и одновременный поиск по имени")
+            work.color = .blue
+            updateDocumentTags { $0.save(work) }
+            let restoredTags = try JSONDecoder().decode(DocumentTags.self, from: JSONEncoder().encode(documentTags))
+            let match = restoredTags.matches(at: file)
+            expect(match.count == 1 && match.first?.isDirect == true && match.first?.tag.color == .blue &&
+                   match.first?.folders.map { DocumentTags.path(for: $0) } == [DocumentTags.path(for: subfolder)],
+                   "теги: одна метка для прямого и унаследованного тега, обновлённый цвет сохраняется")
+
             setFolderExpanded(folder, false)
             setFolderExpanded(subfolder, true)
             open(file)
@@ -548,12 +574,34 @@ extension AppState {
                    "панель: переименование обновляет путь открытого файла и сохраняет соседний проект")
             expect(!isFolderExpanded(renamed, byDefault: true) && isFolderExpanded(renamedSubfolder, byDefault: false),
                    "панель: переименование сохраняет состояние папки и подпапок")
+            expect(documentTags.directIDs(at: renamedFile) == [work.id] &&
+                   documentTags.directIDs(at: renamedSubfolder) == [work.id] &&
+                   documentTags.directIDs(at: file).isEmpty &&
+                   documentTags.directIDs(at: neighbor) == [review.id],
+                   "теги: при переименовании папки переносится её ветка, соседний проект сохраняет теги")
+            let newFile = renamedSubfolder.appendingPathComponent("Черновик.md")
+            try renameFile(renamedFile, to: newFile.deletingPathExtension().lastPathComponent)
+            expect(documentTags.directIDs(at: newFile) == [work.id] &&
+                   documentTags.directIDs(at: renamedFile).isEmpty && currentFile == newFile && isDirty,
+                   "теги: переименование файла переносит тег и сохраняет правки в активной вкладке")
+            updateDocumentTags { $0.set(work.id, on: newFile, assigned: false) }
+            let inheritedTree = documentTags.filteredTree(Files.scan(renamed), query: "черновик", ids: [work.id])
+            expect(documentTags.directIDs(at: newFile).isEmpty &&
+                   documentTags.matches(at: newFile).map(\.id) == [work.id] &&
+                   inheritedTree?.children?.first?.children?.first?.name == newFile.lastPathComponent,
+                   "теги: снятие тега с файла сохраняет унаследованный тег и совпадение в фильтре")
+            updateDocumentTags {
+                $0.remove(work.id)
+                $0.remove(review.id)
+            }
+            expect(documentTags.matches(at: newFile).isEmpty && documentTags.directIDs(at: neighbor).isEmpty,
+                   "теги: удаление общего тега снимает все его назначения")
             save()
-            expect((try? String(contentsOf: renamedFile, encoding: .utf8)) == markdown && !isDirty,
+            expect((try? String(contentsOf: newFile, encoding: .utf8)) == markdown && !isDirty,
                    "панель: правка сохраняется по новому пути")
 
             removeFolderFromSidebar(renamed)
-            expect(!projects.contains { $0.id == renamed } && manager.fileExists(atPath: renamedFile.path),
+            expect(!projects.contains { $0.id == renamed } && manager.fileExists(atPath: newFile.path),
                    "панель: удаление из списка сохраняет файлы на диске")
             removeFolderFromSidebar(neighbor)
             if isDirty { savedMarkdown = markdown }
