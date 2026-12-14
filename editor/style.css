@@ -1,5 +1,7 @@
 :root {
   --document-font-size: 16px;
+  --document-width: 820px;
+  --document-inline-padding: min(44px, 8vw);
   --bg: #ffffff;
   --bg-soft: #f6f7f9;
   --border: #e2e4e9;
@@ -75,7 +77,46 @@ html, body {
 }
 
 .scroll { height: 100%; overflow: auto; }
-.prose { max-width: 820px; margin: 0 auto; padding: 28px 44px 40vh; font-size: var(--document-font-size); }
+.prose { max-width: var(--document-width); margin: 0 auto; padding: 28px var(--document-inline-padding) 40vh; font-size: var(--document-font-size); }
+.document-width { position: fixed; z-index: 5; inset-block: 0; pointer-events: none; }
+.document-width-handle {
+  position: absolute;
+  inset-block: 0;
+  width: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.document-width-handle[data-side='left'] { left: calc(var(--document-inline-padding) - 14px); }
+.document-width-handle[data-side='right'] { right: calc(var(--document-inline-padding) - 14px); }
+.document-width-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 24px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.45;
+  transform: translate(-50%, -50%);
+}
+.document-width-handle:is(:hover, :focus-visible), .document-width.resizing .document-width-handle {
+  color: var(--accent);
+}
+.document-width-handle:is(:hover, :focus-visible)::after, .document-width.resizing .document-width-handle::after {
+  top: 12px;
+  bottom: 12px;
+  width: 1px;
+  height: auto;
+  opacity: 0.7;
+  transform: translateX(-50%);
+}
+body:has(.document-width.resizing) { cursor: ew-resize; user-select: none; }
 .prose .ProseMirror { outline: none; }
 .prose > * + *, .prose .ProseMirror > * + * { margin-top: 0.75em; }
 .prose p { margin: 0; }

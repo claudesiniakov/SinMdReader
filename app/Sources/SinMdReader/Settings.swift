@@ -1,14 +1,45 @@
 import SwiftUI
 
+enum SettingsTab: Hashable {
+    case general, shortcuts
+}
+
+enum SidebarTextSize: String, CaseIterable {
+    case small, regular, large
+
+    static let defaultsKey = "sidebarTextSize"
+
+    var title: String {
+        switch self {
+        case .small: "Мелкий"
+        case .regular: "Обычный"
+        case .large: "Крупный"
+        }
+    }
+
+    var font: Font? {
+        switch self {
+        case .small: .system(size: 11)
+        case .regular: nil
+        case .large: .system(size: 16)
+        }
+    }
+}
+
 /// Окно «Настройки» (⌘, или кнопка внизу правой панели): то же, что в меню, в одном месте.
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var updater: Updater
+    @AppStorage(SidebarTextSize.defaultsKey) private var sidebarTextSize = SidebarTextSize.regular
 
     var body: some View {
-        TabView {
-            generalSettings.tabItem { Label("Основные", systemImage: "gearshape") }
-            ShortcutSettingsView(state: state).tabItem { Label("Горячие клавиши", systemImage: "keyboard") }
+        TabView(selection: $state.settingsTab) {
+            generalSettings
+                .tabItem { Label("Основные", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            ShortcutSettingsView(state: state)
+                .tabItem { Label("Горячие клавиши", systemImage: "keyboard") }
+                .tag(SettingsTab.shortcuts)
         }
         .frame(width: 490, height: 510)
         .navigationTitle("Настройки")
@@ -26,6 +57,12 @@ struct SettingsView: View {
                     LabeledContent("Размер шрифта документа", value: "\(state.documentFontSize)")
                         .monospacedDigit()
                 }
+                Picker("Шрифт левой панели", selection: $sidebarTextSize) {
+                    ForEach(SidebarTextSize.allCases, id: \.self) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
                 Picker("Правая панель", selection: $state.panel) {
                     ForEach(PanelState.allCases) { Text($0.title).tag($0) }
                 }

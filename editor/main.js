@@ -20,6 +20,7 @@ import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markd
 import { languages } from '@codemirror/language-data';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { createDocumentFind, documentFindMarks } from './find.js';
+import { createDocumentWidthControls } from './document-width.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.webkit?.messageHandlers;
@@ -27,6 +28,14 @@ const host = window.webkit?.messageHandlers;
 function post(type, payload = {}) {
   host?.sinmd?.postMessage({ type, ...payload });
 }
+
+const documentWidth = createDocumentWidthControls({
+  controls: $('documentWidth'),
+  preview: $('preview'),
+  editor: $('wysiwyg'),
+  editorScroll: $('wysiwygScroll'),
+  onChange: (width) => post('document-width', { width }),
+});
 
 /** Diagrams are drawn by the app (JavaScriptCore + CoreText), not in this page. */
 async function drawDiagram(code, syntax) {
@@ -398,6 +407,7 @@ window.sinmd = {
     $('preview').hidden = mode !== 'read';
     $('wysiwygScroll').hidden = mode !== 'wysiwyg';
     $('source').hidden = mode !== 'source';
+    documentWidth.setMode(mode);
     if (mode === 'read') renderPreview();
     else {
       reportToc();
@@ -424,6 +434,10 @@ window.sinmd = {
     if (!Number.isFinite(size) || size <= 0) return;
     document.documentElement.style.setProperty('--document-font-size', size + 'px');
     if (state.mode === 'source') cm.requestMeasure();
+  },
+
+  setDocumentWidth(width) {
+    documentWidth.setWidth(width);
   },
 
   async printableHTML(documentID, title) {

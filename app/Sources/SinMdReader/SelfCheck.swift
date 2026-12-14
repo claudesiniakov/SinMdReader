@@ -122,7 +122,33 @@ extension AppState {
             expect(size == expected, "размер шрифта в режиме «\(mode.title)» (получено \(size))")
         }
         setDocumentFontSize(AppState.defaultDocumentFontSize)
+        editor.setDocumentWidth(510)
+        for (mode, selector) in [(EditorMode.read, "#preview"), (.wysiwyg, "#wysiwyg")] {
+            setMode(mode)
+            let width: String = await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("getComputedStyle(document.querySelector(\(jsString(selector)))).maxWidth") { value, _ in
+                    continuation.resume(returning: value as? String ?? "")
+                }
+            }
+            expect(width == "510px", "поля: ширина сохраняется в режиме «\(mode.title)»")
+        }
+        setMode(.source)
+        let hiddenWidthHandles: Bool = await withCheckedContinuation { continuation in
+            editor.webView.evaluateJavaScript("document.getElementById('documentWidth').hidden") { value, _ in
+                continuation.resume(returning: value as? Bool ?? false)
+            }
+        }
+        expect(hiddenWidthHandles, "поля: границы скрыты в режиме Markdown")
         setMode(.read)
+        editor.webView.evaluateJavaScript("""
+            document.querySelector('#documentWidth button').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+            """, completionHandler: nil)
+        let resetWidth: String = await withCheckedContinuation { continuation in
+            editor.webView.evaluateJavaScript("getComputedStyle(document.getElementById('preview')).maxWidth") { value, _ in
+                continuation.resume(returning: value as? String ?? "")
+            }
+        }
+        expect(resetWidth == "820px", "поля: двойной щелчок возвращает исходную ширину")
 
         // A folder with one file, opened as a project.
         let dir = URL(fileURLWithPath: "/tmp/sinmd-check", isDirectory: true)
@@ -265,7 +291,7 @@ extension AppState {
         try? "# Вкладка два\n\nТекст второй.\n".write(to: tabFile2, atomically: true, encoding: .utf8)
         let editedMarkdown = markdown
         let tabsBefore = tabs.count
-        open(tabFile2)
+        let secondTabID = open(tabFile2)
         await pause(1.2)
         expect(tabs.count == tabsBefore + 1 && currentFile == tabFile2,
                "вторая вкладка открылась (вкладок \(tabs.count))")
@@ -277,6 +303,18 @@ extension AppState {
         await pause(1.0)
         expect(tabs.count == tabsBefore + 1 && currentFile == file, "переход к уже открытому файлу — без новой вкладки")
         expect(markdown == editedMarkdown, "правки первой вкладки сохранились при переключении")
+        if let original = activeTabID, let secondTabID {
+            let originalOrder = tabs.map(\.id)
+            let moved = moveTab(original, to: secondTabID)
+            expect(moved && tabs.suffix(2).map(\.id) == [secondTabID, original] &&
+                   activeTabID == original && markdown == editedMarkdown,
+                   "вкладки: перенос вправо сохраняет активную вкладку и её правки")
+            let restored = moveTab(original, to: secondTabID)
+            expect(restored && tabs.map(\.id) == originalOrder && !moveTab(original, to: original),
+                   "вкладки: перенос влево восстанавливает порядок, сброс на себя игнорируется")
+        } else {
+            expect(false, "вкладки: для проверки порядка есть две открытые вкладки")
+        }
         selectTab(offset: 1)
         await pause(1.0)
         expect(currentFile == tabFile2 && markdown.contains("Вкладка два"), "следующая вкладка по команде")
@@ -432,6 +470,8 @@ extension AppState {
     }
 
     private func checkNotes(_ expect: (Bool, String) -> Void) async {
+        let noteTag = DocumentTag(name: "Личное", color: .purple)
+        let folderTag = DocumentTag(name: "Папка заметок", color: .orange)
         defer {
             if activeTab?.isNote == true {
                 savedMarkdown = markdown
@@ -439,6 +479,10 @@ extension AppState {
             }
             try? FileManager.default.removeItem(at: notesStore.directory)
             refreshNotes()
+            updateDocumentTags {
+                $0.remove(noteTag.id)
+                $0.remove(folderTag.id)
+            }
         }
         newNote()
         guard let note = notes.first, activeTab?.isNote == true, currentFile == note.id else {
@@ -456,6 +500,15 @@ extension AppState {
             refreshNotes()
             expect(notes.count == 2 && second.id != note.id,
                    "заметки: новые заметки получают разные имена")
+            updateDocumentTags {
+                $0.save(noteTag)
+                $0.save(folderTag)
+                $0.set(noteTag.id, on: note.id, assigned: true)
+                $0.set(folderTag.id, on: notesStore.directory, assigned: true)
+            }
+            expect(documentTags.matches(at: note.id, inheriting: false).map(\.id) == [noteTag.id] &&
+                   documentTags.matches(at: second.id, inheriting: false).isEmpty,
+                   "заметки: у каждой заметки собственные теги без наследования от папки хранения")
             try renameNote(note, to: "Переименованная заметка")
             let renamedFile = currentFile
             expect(title == "Переименованная заметка" && notes.contains { $0.id == renamedFile },
@@ -464,6 +517,9 @@ extension AppState {
             if let renamedFile { open(renamedFile) }
             expect(activeTab?.isNote == true && markdown.contains("Текст личной заметки"),
                    "заметки: сохранённый текст восстанавливается после повторного открытия")
+            expect(renamedFile.map { documentTags.directIDs(at: $0) } == [noteTag.id] &&
+                   documentTags.directIDs(at: note.id).isEmpty,
+                   "заметки: теги сохраняются при переименовании и повторном открытии")
         } catch {
             expect(false, "заметки: \(error.localizedDescription)")
         }

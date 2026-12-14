@@ -50,6 +50,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     var onMarks: ((Set<String>) -> Void)?
     var onLink: ((String, UUID, Bool) -> Void)?
     var onLinkHover: ((String?, UUID, EditorMode) -> Void)?
+    var onDocumentWidthChange: ((Int) -> Void)?
     var onMissingFragment: ((UUID, String) -> Void)?
     var onFindResult: ((UUID, String, DocumentFindResult) -> Void)?
 
@@ -106,6 +107,10 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
 
     func setDocumentFontSize(_ size: Int) {
         call("sinmd.setDocumentFontSize(\(size))")
+    }
+
+    func setDocumentWidth(_ width: Int) {
+        call("sinmd.setDocumentWidth(\(width))")
     }
 
     func setFindQuery(_ query: String, documentID: UUID) {
@@ -182,6 +187,8 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
                let rawMode = body["mode"] as? String, let mode = EditorMode(rawValue: rawMode) {
                 onLinkHover?(body["href"] as? String, id, mode)
             }
+        case "document-width":
+            if let width = body["width"] as? Int { onDocumentWidthChange?(width) }
         case "missing-fragment":
             if let fragment = body["fragment"] as? String, let rawID = body["documentID"] as? String,
                let id = UUID(uuidString: rawID) {

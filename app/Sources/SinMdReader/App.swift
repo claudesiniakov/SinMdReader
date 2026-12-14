@@ -124,6 +124,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut(state.shortcutBinding(for: .findDocument).keyboardShortcut)
                 .disabled(state.activeTabID == nil)
         }
+        CommandGroup(after: .help) {
+            Button("Горячие клавиши") { state.showShortcutSettings() }
+        }
         CommandMenu("Режим") {
             ForEach(EditorMode.allCases) { mode in
                 Button(mode.title) { state.setMode(mode) }

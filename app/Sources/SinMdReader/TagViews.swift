@@ -31,26 +31,38 @@ private extension DocumentTagColor {
 private struct TagDot: View {
     let color: DocumentTagColor
     var size: CGFloat = 8
-    var outlined = false
 
     var body: some View {
         Circle()
-            .fill(outlined ? Color.clear : color.color)
-            .overlay {
-                Circle().strokeBorder(outlined ? color.color : Color.primary.opacity(0.25),
-                                      lineWidth: outlined ? 1.5 : 0.5)
-            }
+            .fill(color.color)
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5) }
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct TagIcon: View {
+    let color: DocumentTagColor
+    var filled = true
+
+    var body: some View {
+        Image(systemName: filled ? "tag.fill" : "tag")
+            .foregroundStyle(color.color)
             .accessibilityHidden(true)
     }
 }
 
 private struct TagLabel: View {
     let tag: DocumentTag
+    var showsTagIcon = false
 
     var body: some View {
         HStack(spacing: 6) {
-            TagDot(color: tag.color)
+            if showsTagIcon {
+                TagIcon(color: tag.color)
+            } else {
+                TagDot(color: tag.color)
+            }
             Text(tag.name).lineLimit(1)
         }
     }
@@ -59,6 +71,7 @@ private struct TagLabel: View {
 struct SidebarTagFilter: View {
     let tags: [DocumentTag]
     @Binding var selected: Set<UUID>
+    let textFont: Font?
     @State private var showFilters = false
 
     var body: some View {
@@ -72,7 +85,7 @@ struct SidebarTagFilter: View {
             .popover(isPresented: $showFilters, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     if tags.isEmpty {
-                        Text("Добавьте тег через меню папки или файла.")
+                        Text("Добавьте тег через контекстное меню.")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
@@ -83,7 +96,7 @@ struct SidebarTagFilter: View {
                                         if $0 { selected.insert(tag.id) }
                                         else { selected.remove(tag.id) }
                                     })) {
-                                        TagLabel(tag: tag)
+                                        TagLabel(tag: tag, showsTagIcon: true)
                                     }
                                     .toggleStyle(.checkbox)
                                 }
@@ -105,7 +118,7 @@ struct SidebarTagFilter: View {
                         ForEach(tags.filter { selected.contains($0.id) }) { tag in
                             Button { selected.remove(tag.id) } label: {
                                 HStack(spacing: 5) {
-                                    TagLabel(tag: tag).frame(maxWidth: 110)
+                                    TagLabel(tag: tag, showsTagIcon: true).frame(maxWidth: 110)
                                     Image(systemName: "xmark").font(.caption2)
                                 }
                                 .padding(.horizontal, 7)
@@ -124,7 +137,7 @@ struct SidebarTagFilter: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.borderless)
-        .font(.callout)
+        .font(textFont ?? .callout)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
@@ -142,7 +155,8 @@ struct SidebarTagMarkers: View {
             }.joined(separator: "\n")
             HStack(spacing: 4) {
                 ForEach(sorted.prefix(2)) { match in
-                    TagDot(color: match.tag.color, outlined: !match.isDirect)
+                    TagIcon(color: match.tag.color, filled: match.isDirect)
+                        .font(.caption2)
                 }
                 if sorted.count > 2 {
                     Text("+\(sorted.count - 2)").font(.caption2.monospacedDigit())
@@ -158,14 +172,14 @@ struct SidebarTagMarkers: View {
 
 struct TabTagIndicator: View {
     let matches: [DocumentTagMatch]
+    let isNote: Bool
     @State private var showTags = false
 
     var body: some View {
         if let first = matches.first(where: { $0.isDirect }) ?? matches.first {
             Button { showTags.toggle() } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "tag.fill")
-                        .foregroundStyle(first.tag.color.color)
+                    TagIcon(color: first.tag.color)
                     if matches.count > 1 {
                         Text(matches.count, format: .number)
                             .font(.caption2.monospacedDigit())
@@ -176,9 +190,9 @@ struct TabTagIndicator: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Теги документа")
+            .accessibilityLabel(isNote ? "Теги заметки" : "Теги документа")
             .accessibilityValue(matches.map(\.tag.name).joined(separator: ", "))
-            .hoverHint("Теги документа")
+            .hoverHint(isNote ? "Теги заметки" : "Теги документа")
             .popover(isPresented: $showTags, arrowEdge: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -186,7 +200,7 @@ struct TabTagIndicator: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 TagLabel(tag: match.tag)
                                 if match.isDirect {
-                                    Text("На файле").font(.caption).foregroundStyle(.secondary)
+                                    Text(isNote ? "На заметке" : "На файле").font(.caption).foregroundStyle(.secondary)
                                 }
                                 ForEach(match.folders, id: \.self) { folder in
                                     Text("От папки «\(folder.lastPathComponent)»")
@@ -214,10 +228,17 @@ struct TagManager: View {
     @State private var removal: DocumentTag?
     @State private var showPalette = false
 
+    private var title: String {
+        switch target.kind {
+        case .file: "Теги файла «\(target.url.lastPathComponent)»"
+        case .folder: "Теги папки «\(target.url.lastPathComponent)»"
+        case .note: "Теги заметки «\(Note(id: target.url).title)»"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(target.isFolder ? "Теги папки «\(target.url.lastPathComponent)»"
-                 : "Теги файла «\(target.url.lastPathComponent)»")
+            Text(title)
                 .font(.headline)
                 .lineLimit(1)
                 .help(target.url.path)
@@ -272,7 +293,7 @@ struct TagManager: View {
             }
             Button("Отмена", role: .cancel) {}
         } message: { _ in
-            Text("Тег будет снят со всех файлов и папок.")
+            Text("Тег будет снят со всех файлов, папок и заметок.")
         }
     }
 

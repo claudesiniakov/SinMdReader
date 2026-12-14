@@ -13,8 +13,10 @@ struct DocumentTag: Identifiable, Codable {
 }
 
 struct DocumentTagTarget: Identifiable {
+    enum Kind { case file, folder, note }
+
     let url: URL
-    var isFolder = false
+    var kind: Kind = .file
     var id: URL { url }
 }
 
@@ -53,11 +55,11 @@ struct DocumentTags: Codable {
         return folders
     }
 
-    func matches(at url: URL) -> [DocumentTagMatch] {
+    func matches(at url: URL, inheriting: Bool = true) -> [DocumentTagMatch] {
         guard !assignments.isEmpty else { return [] }
         let path = Self.path(for: url)
         let direct = assignments[path] ?? []
-        let folders = ancestorFolders(of: path).filter { assignments[$0.path] != nil }
+        let folders = inheriting ? ancestorFolders(of: path).filter { assignments[$0.path] != nil } : []
         return definitions.compactMap { tag in
             let sources = folders.filter { assignments[$0.path]?.contains(tag.id) == true }
             guard direct.contains(tag.id) || !sources.isEmpty else { return nil }
@@ -102,6 +104,10 @@ struct DocumentTags: Codable {
             let remaining = ids.subtracting([id])
             assignments[path] = remaining.isEmpty ? nil : remaining
         }
+    }
+
+    mutating func removeAssignments(at url: URL) {
+        assignments[Self.path(for: url)] = nil
     }
 
     mutating func relocate(from source: String, to destination: String) {

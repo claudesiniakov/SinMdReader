@@ -1,5 +1,7 @@
 import AppKit
+import CoreTransferable
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 struct ContentView: View {
@@ -128,10 +130,12 @@ private enum SidebarSection: String {
 struct Sidebar: View {
     @EnvironmentObject private var state: AppState
     @AppStorage("sidebarSection") private var section = SidebarSection.folders
+    @AppStorage(SidebarTextSize.defaultsKey) private var textSize = SidebarTextSize.regular
     @State private var archiveExpanded = false
     @State private var fileSearch = ""
     @State private var noteSearch = ""
     @State private var selectedTagIDs: Set<UUID> = []
+    @State private var selectedNoteTagIDs: Set<UUID> = []
     @State private var collapsedSearchFolders: Set<URL> = []
 
     private var selection: Binding<URL?> {
@@ -151,6 +155,7 @@ struct Sidebar: View {
                     if section == .folders { state.openFolder() }
                     else {
                         noteSearch = ""
+                        selectedNoteTagIDs.removeAll()
                         state.newNote()
                     }
                 } label: {
@@ -164,9 +169,11 @@ struct Sidebar: View {
             .padding(.vertical, 8)
 
             searchField
-            if section == .folders {
-                SidebarTagFilter(tags: state.documentTags.definitions, selected: $selectedTagIDs)
-            }
+                .font(textSize.font)
+            SidebarTagFilter(tags: state.documentTags.definitions,
+                             selected: section == .folders ? $selectedTagIDs : $selectedNoteTagIDs,
+                             textFont: textSize.font)
+                .id(section)
 
             ScrollViewReader { reader in
                 List(selection: selection) {
@@ -174,6 +181,10 @@ struct Sidebar: View {
                     else { noteRows }
                 }
                 .listStyle(.sidebar)
+                .font(textSize.font)
+                .transformEnvironment(\.defaultMinListRowHeight) { height in
+                    if textSize == .large { height = max(height, 28) }
+                }
                 .task(id: state.sidebarReveal) {
                     guard let file = state.sidebarReveal else { return }
                     section = .folders
@@ -191,7 +202,10 @@ struct Sidebar: View {
         }
         .onChange(of: fileSearch) { _, _ in collapsedSearchFolders.removeAll() }
         .onChange(of: selectedTagIDs) { _, _ in collapsedSearchFolders.removeAll() }
-        .onChange(of: state.documentTags.definitions.map(\.id)) { _, ids in selectedTagIDs.formIntersection(ids) }
+        .onChange(of: state.documentTags.definitions.map(\.id)) { _, ids in
+            selectedTagIDs.formIntersection(ids)
+            selectedNoteTagIDs.formIntersection(ids)
+        }
         .onChange(of: section, initial: true) { _, newSection in
             if newSection == .notes { state.refreshNotes() }
         }
@@ -237,7 +251,7 @@ struct Sidebar: View {
                     }
                     .contextMenu {
                         Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
-                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder, isFolder: true) }
+                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder, kind: .folder) }
                         Button("Переименовать…") { state.renameFolder(folder) }
                         Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                         Divider()
@@ -253,19 +267,28 @@ struct Sidebar: View {
 
     @ViewBuilder private var noteRows: some View {
         let query = noteSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = state.notes.filter { query.isEmpty || $0.title.localizedStandardContains(query) }
+        let matching = state.notes.filter { note in
+            (query.isEmpty || note.title.localizedStandardContains(query)) &&
+                (selectedNoteTagIDs.isEmpty || !state.documentTags.directIDs(at: note.id).isDisjoint(with: selectedNoteTagIDs))
+        }
         if matching.isEmpty {
-            Text(query.isEmpty ? "Заметок пока нет" : "Заметки не найдены").foregroundStyle(.secondary)
+            Text(query.isEmpty && selectedNoteTagIDs.isEmpty ? "Заметок пока нет" : "Заметки не найдены")
+                .foregroundStyle(.secondary)
         }
         ForEach(matching) { note in
-            Label(note.title, systemImage: "note.text")
-                .lineLimit(1)
-                .tag(note.id)
-                .contextMenu {
-                    Button("Переименовать…") { state.renameNote(note) }
-                    Divider()
-                    Button("Переместить в Корзину…", role: .destructive) { state.trashNote(note) }
-                }
+            HStack {
+                Label(note.title, systemImage: "note.text").lineLimit(1)
+                Spacer(minLength: 4)
+                SidebarTagMarkers(matches: state.documentTags.matches(at: note.id, inheriting: false))
+            }
+            .contentShape(Rectangle())
+            .tag(note.id)
+            .contextMenu {
+                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: note.id, kind: .note) }
+                Button("Переименовать…") { state.renameNote(note) }
+                Divider()
+                Button("Переместить в Корзину…", role: .destructive) { state.trashNote(note) }
+            }
         }
     }
 
@@ -354,7 +377,7 @@ private struct SidebarFolderRow: View {
             .contentShape(Rectangle())
             .contextMenu {
                 Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
-                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder.id, isFolder: true) }
+                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder.id, kind: .folder) }
                 Button("Переименовать…") { state.renameFolder(folder.id) }
                 Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.id]) }
                 Button("Обновить дерево") { state.refresh() }
@@ -847,8 +870,18 @@ struct TabStrip: View {
     }
 }
 
+private struct TabDragPayload: Codable, Transferable {
+    let id: DocumentTab.ID
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "com.claudesiniakov.sinmdreader.tab", conformingTo: .data))
+            .visibility(.ownProcess)
+    }
+}
+
 struct TabChip: View {
     @EnvironmentObject private var state: AppState
+    @State private var isDropTargeted = false
     let tab: DocumentTab
     let active: Bool
 
@@ -863,8 +896,9 @@ struct TabChip: View {
                 .frame(maxWidth: active ? 250 : 185, alignment: .leading)
                 .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
                 .foregroundStyle(active ? .primary : .secondary)
-            if active, !tab.isNote, let file = tab.file {
-                TabTagIndicator(matches: state.documentTags.matches(at: file))
+                .draggable(TabDragPayload(id: tab.id))
+            if active, let file = tab.file {
+                TabTagIndicator(matches: state.documentTags.matches(at: file, inheriting: !tab.isNote), isNote: tab.isNote)
                     .id(tab.id)
             }
             if tab.isDirty {
@@ -885,23 +919,30 @@ struct TabChip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(maxHeight: .infinity)
+        .background(isDropTargeted ? Color.accentColor.opacity(0.13) : .clear)
         .background(active ? Color(nsColor: .textBackgroundColor) : .clear)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(Color.secondary.opacity(0.3))
                 .frame(width: 0.5)
+                .allowsHitTesting(false)
         }
         .overlay {
-            if active {
-                Rectangle().strokeBorder(Color.accentColor, lineWidth: 1)
+            if active || isDropTargeted {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: isDropTargeted ? 2 : 1)
+                    .allowsHitTesting(false)
             }
         }
         .contentShape(Rectangle())
         .onTapGesture { state.activate(tab.id) }
+        .dropDestination(for: TabDragPayload.self) { payloads, _ in
+            guard let source = payloads.first else { return false }
+            return state.moveTab(source.id, to: tab.id)
+        } isTargeted: { isDropTargeted = $0 }
         .contextMenu {
-            if !tab.isNote, let file = tab.file {
-                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: file) }
-                if state.sidebarBranch(to: file) != nil {
+            if let file = tab.file {
+                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: file, kind: tab.isNote ? .note : .file) }
+                if !tab.isNote, state.sidebarBranch(to: file) != nil {
                     Button("Показать в дереве") { state.revealTabInSidebar(tab) }
                 }
             }

@@ -105,8 +105,10 @@ final class AppState: ObservableObject {
     static let shared = AppState()
     private static let demoDismissedKey = "demoDocumentDismissed"
     private static let fontSizeKey = "documentFontSize"
+    private static let documentWidthKey = "documentWidth"
     static let defaultDocumentFontSize = 16
     static let documentFontSizes = 10...32
+    private static let documentWidths = 360...2000
 
     @Published private(set) var projects: [Project] = []
     @Published private(set) var notes: [Note] = []
@@ -127,6 +129,7 @@ final class AppState: ObservableObject {
     @Published var mode: EditorMode = .read
     @Published private(set) var hoveredLinkAddress: String?
     @Published private(set) var documentFontSize = AppState.defaultDocumentFontSize
+    private(set) var documentWidth = 820
     @Published var toc: [TocItem] = []
     @Published private(set) var isDocumentFindVisible = false
     @Published private(set) var documentFindFocus = 0
@@ -182,7 +185,14 @@ final class AppState: ObservableObject {
     /// Открывает окно настроек (системное действие SwiftUI); задаётся окном при появлении.
     var openSettingsAction: (() -> Void)?
 
+    @Published var settingsTab: SettingsTab = .general
+
     func showSettings() { openSettingsAction?() }
+
+    func showShortcutSettings() {
+        settingsTab = .shortcuts
+        showSettings()
+    }
 
     func shortcutBinding(for action: ShortcutAction) -> ShortcutBinding {
         shortcutOverrides[action.rawValue] ?? action.defaultBinding
@@ -284,6 +294,10 @@ final class AppState: ObservableObject {
            Self.documentFontSizes.contains(size) {
             documentFontSize = size
         }
+        if let width = sidebarDefaults?.object(forKey: Self.documentWidthKey) as? Int,
+           Self.documentWidths.contains(width) {
+            documentWidth = width
+        }
         if let data = sidebarDefaults?.data(forKey: Self.sidebarKey),
            let folders = try? JSONDecoder().decode(SidebarFolders.self, from: data) {
             projects = folders.projects.map { Files.project(at: $0) }
@@ -313,12 +327,18 @@ final class AppState: ObservableObject {
         editor.onLinkHover = { [weak self] href, id, mode in
             self?.updateHoveredLink(href, from: id, mode: mode)
         }
+        editor.onDocumentWidthChange = { [weak self] width in
+            guard let self, Self.documentWidths.contains(width), documentWidth != width else { return }
+            documentWidth = width
+            sidebarDefaults?.set(width, forKey: Self.documentWidthKey)
+        }
         editor.onMissingFragment = { [weak self] id, fragment in
             guard let self, activeTabID == id else { return }
             message = "Раздел «\(fragment)» не найден."
         }
         applyTheme()
         editor.setDocumentFontSize(documentFontSize)
+        editor.setDocumentWidth(documentWidth)
         if isSelfCheck || !UserDefaults.standard.bool(forKey: Self.demoDismissedKey) {
             let demo = Self.demoTab()
             tabs = [demo]
@@ -555,7 +575,12 @@ final class AppState: ObservableObject {
     }
 
     func renameNote(_ note: Note, to title: String) throws {
+        let tagSource = DocumentTags.path(for: note.id)
         let renamed = try notesStore.rename(note, to: title)
+        let tagDestination = DocumentTags.path(for: renamed.id)
+        if tagSource != tagDestination {
+            updateDocumentTags { $0.relocate(from: tagSource, to: tagDestination) }
+        }
         if let index = tabs.firstIndex(where: { $0.file == note.id }) {
             tabs[index].file = renamed.id
         }
@@ -572,6 +597,7 @@ final class AppState: ObservableObject {
 
         do {
             try FileManager.default.trashItem(at: note.id, resultingItemURL: nil)
+            updateDocumentTags { $0.removeAssignments(at: note.id) }
             let previousIndex = activeIndex ?? 0
             tabs.removeAll { $0.file == note.id }
             if activeTab == nil { selectTabAfterClosing(at: previousIndex) }
@@ -872,6 +898,18 @@ final class AppState: ObservableObject {
 
     func closeOtherTabs(_ keep: DocumentTab.ID) {
         for tab in tabs where tab.id != keep { closeTab(tab.id) }
+    }
+
+    @discardableResult
+    func moveTab(_ id: DocumentTab.ID, to targetID: DocumentTab.ID) -> Bool {
+        guard id != targetID,
+              let source = tabs.firstIndex(where: { $0.id == id }),
+              let destination = tabs.firstIndex(where: { $0.id == targetID }) else { return false }
+        var reordered = tabs
+        let moved = reordered.remove(at: source)
+        reordered.insert(moved, at: destination)
+        tabs = reordered
+        return true
     }
 
     func selectTab(offset: Int) {
