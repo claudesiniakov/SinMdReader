@@ -82,7 +82,7 @@ const DiagramCodeBlock = CodeBlockLowlight.extend({
   },
 });
 
-const state = { markdown: '', documentID: null, autosave: false, mode: 'wysiwyg', theme: 'light' };
+const state = { markdown: '', documentID: null, autosave: false, plainText: false, mode: 'wysiwyg', theme: 'light' };
 let loading = false;
 let syncTimer = 0;
 
@@ -101,7 +101,7 @@ const editor = new Editor({
     Markdown.configure({ html: true, tightLists: true, linkify: true, transformPastedText: true }),
   ],
   onUpdate() {
-    if (loading) return;
+    if (loading || state.mode !== 'wysiwyg') return;
     if (state.autosave) {
       syncFromWysiwyg();
       return;
@@ -129,24 +129,23 @@ function syncFromWysiwyg() {
 // ---------- Markdown source ----------
 
 const cmTheme = new Compartment();
-const cm = new EditorView({
-  parent: $('source'),
-  state: EditorState.create({
-    doc: '',
+function sourceState(text = '', plainText = false) {
+  return EditorState.create({
+    doc: text,
     extensions: [
       basicSetup,
       Prec.highest(keymap.of([{ key: 'Mod-f', run: () => true }])),
       documentFindMarks,
-      EditorView.lineWrapping,
-      cmMarkdown({ base: markdownLanguage, codeLanguages: languages }),
-      cmTheme.of([]),
+      ...(plainText ? [] : [EditorView.lineWrapping, cmMarkdown({ base: markdownLanguage, codeLanguages: languages })]),
+      cmTheme.of(state.theme === 'dark' ? oneDark : []),
       EditorView.updateListener.of((u) => {
         if (!u.docChanged || loading) return;
         setMarkdown(u.state.doc.toString());
       }),
     ],
-  }),
-});
+  });
+}
+const cm = new EditorView({ parent: $('source'), state: sourceState() });
 
 const finder = createDocumentFind(cm, $('preview'), $('wysiwyg'), $('wysiwygScroll'), result => {
   post('find-results', { documentID: state.documentID, ...result });
@@ -243,7 +242,9 @@ function headingEls() {
 
 function reportToc() {
   let items;
-  if (state.mode === 'source') {
+  if (state.plainText) {
+    items = [];
+  } else if (state.mode === 'source') {
     items = [];
     let fence = null;
     for (let n = 1; n <= cm.state.doc.lines; n++) {
@@ -362,8 +363,22 @@ const SOURCE = {
 
 // ---------- API for the app ----------
 
+function showMode() {
+  const editable = state.mode === 'wysiwyg';
+  if (editor.isEditable !== editable) editor.setEditable(editable);
+  $('preview').hidden = state.mode !== 'read';
+  $('wysiwygScroll').hidden = state.mode !== 'wysiwyg';
+  $('source').hidden = state.mode !== 'source';
+  documentWidth.setMode(state.mode);
+  if (state.mode === 'read') renderPreview();
+  else {
+    reportToc();
+    finder.refresh(state.mode);
+  }
+}
+
 window.sinmd = {
-  load(markdown, documentID, isNote) {
+  load(markdown, documentID, isNote, plainText = false, mode = state.mode) {
     // Send delayed edits with the old document ID before loading the next tab.
     if (syncTimer) syncFromWysiwyg();
     if (state.documentID !== documentID) {
@@ -371,19 +386,25 @@ window.sinmd = {
       fragmentRequest++;
       finder.setQuery('', state.mode);
     }
+    const wasPlainText = state.plainText;
     state.documentID = documentID;
     state.autosave = isNote;
+    state.plainText = plainText;
+    state.mode = plainText ? 'source' : mode;
     loading = true;
     state.markdown = markdown;
-    editor.commands.setContent(markdown);
-    cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: markdown } });
+    if (!plainText) {
+      editor.commands.setContent(markdown);
+      wysiwygSource = markdown;
+      wysiwygBaseline = editor.storage.markdown.getMarkdown();
+    }
+    if (plainText || wasPlainText) cm.setState(sourceState(markdown, plainText));
+    else cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: markdown } });
     loading = false;
-    wysiwygSource = markdown;
-    wysiwygBaseline = editor.storage.markdown.getMarkdown();
     $('wysiwygScroll').scrollTop = 0;
     cm.scrollDOM.scrollTop = 0;
-    if (state.mode === 'read') renderPreview();
-    else reportToc();
+    showMode();
+    if (plainText) cm.requestMeasure();
   },
 
   setNoteAutosave(enabled, documentID) {
@@ -393,6 +414,7 @@ window.sinmd = {
   },
 
   setMode(mode) {
+    if (state.plainText) return;
     clearLinkHover();
     if (syncTimer) syncFromWysiwyg();
     if (state.mode === 'source' && mode !== 'source') {
@@ -403,16 +425,7 @@ window.sinmd = {
       wysiwygBaseline = editor.storage.markdown.getMarkdown();
     }
     state.mode = mode;
-    editor.setEditable(mode === 'wysiwyg');
-    $('preview').hidden = mode !== 'read';
-    $('wysiwygScroll').hidden = mode !== 'wysiwyg';
-    $('source').hidden = mode !== 'source';
-    documentWidth.setMode(mode);
-    if (mode === 'read') renderPreview();
-    else {
-      reportToc();
-      finder.refresh(state.mode);
-    }
+    showMode();
     if (mode === 'wysiwyg') editor.commands.focus();
     if (mode === 'source') cm.focus();
   },
@@ -459,15 +472,21 @@ window.sinmd = {
 
     const documentBody = page.createElement('article');
     documentBody.className = 'prose';
-    documentBody.innerHTML = md.render(state.markdown);
-    assignHeadingAnchors(documentBody);
+    if (state.plainText) {
+      const text = page.createElement('pre');
+      text.textContent = state.markdown;
+      documentBody.append(text);
+    } else {
+      documentBody.innerHTML = md.render(state.markdown);
+      assignHeadingAnchors(documentBody);
+    }
     page.body.append(documentBody);
-    await renderDiagrams(documentBody);
+    if (!state.plainText) await renderDiagrams(documentBody);
     return '<!doctype html>' + page.documentElement.outerHTML;
   },
 
   command(id) {
-    if (state.mode === 'read') return;
+    if (state.plainText || state.mode === 'read') return;
     if (state.mode === 'source') {
       SOURCE[id]?.();
       return;
@@ -486,6 +505,7 @@ window.sinmd = {
   },
 
   goto(index) {
+    if (state.plainText) return;
     if (state.mode === 'source') {
       reportToc();
       const headings = [];
@@ -562,7 +582,6 @@ window.sinmd = {
     state.theme = theme;
     document.documentElement.dataset.theme = theme;
     cm.dispatch({ effects: cmTheme.reconfigure(theme === 'dark' ? oneDark : []) });
-    if (state.mode === 'read') renderPreview();
   },
 };
 

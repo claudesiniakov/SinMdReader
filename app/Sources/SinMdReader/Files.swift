@@ -6,6 +6,29 @@ struct FileNode: Identifiable, Hashable {
     let isDirectory: Bool
     var children: [FileNode]?
 
+    var folders: [FileNode] {
+        guard isDirectory else { return [] }
+        return [self] + (children ?? []).flatMap(\.folders)
+    }
+
+    struct VisibleRow: Identifiable {
+        let node: FileNode
+        let depth: Int
+        var id: URL { node.id }
+    }
+
+    func visibleRows(isExpanded: (FileNode, Int) -> Bool) -> [VisibleRow] {
+        var rows: [VisibleRow] = []
+        func append(_ node: FileNode, depth: Int) {
+            rows.append(VisibleRow(node: node, depth: depth))
+            if node.isDirectory && isExpanded(node, depth) {
+                for child in node.children ?? [] { append(child, depth: depth + 1) }
+            }
+        }
+        append(self, depth: 0)
+        return rows
+    }
+
     func fileBranch(to file: URL) -> [URL]? {
         if !isDirectory {
             return id.standardizedFileURL.path == file.standardizedFileURL.path ? [id] : nil

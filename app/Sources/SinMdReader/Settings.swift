@@ -118,12 +118,12 @@ struct SettingsButton: View {
     var body: some View {
         Button { state.showSettings() } label: {
             if compact {
-                Image(systemName: "gearshape").frame(maxWidth: .infinity, minHeight: 20)
+                Image(systemName: "gearshape")
             } else {
                 Label("Настройки", systemImage: "gearshape").frame(maxWidth: .infinity)
             }
         }
-        .buttonStyle(.bordered)
+        .inspectorButtonStyle(compact: compact)
         .hoverHint("Настройки (⌘,)")
         .accessibilityLabel("Настройки")
     }

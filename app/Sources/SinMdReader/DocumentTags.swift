@@ -110,6 +110,11 @@ struct DocumentTags: Codable {
         assignments[Self.path(for: url)] = nil
     }
 
+    mutating func removeAssignments(in folder: URL) {
+        let folder = URL(fileURLWithPath: Self.path(for: folder), isDirectory: true)
+        assignments = assignments.filter { !Files.contains(URL(fileURLWithPath: $0.key), in: folder) }
+    }
+
     mutating func relocate(from source: String, to destination: String) {
         let source = URL(fileURLWithPath: source)
         let destination = URL(fileURLWithPath: destination)

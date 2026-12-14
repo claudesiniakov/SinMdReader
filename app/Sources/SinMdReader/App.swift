@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Handle Find before the focused web editor consumes its own search shortcut.
         findKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let state = AppState.shared
-            guard state.activeTabID != nil, let window = state.editor.webView.window,
+            guard state.canUseDocument, let window = state.editor.webView.window,
                   event.window === window, window.attachedSheet == nil, NSApp.modalWindow == nil else { return event }
             if ShortcutBinding(event: event) == state.shortcutBinding(for: .findDocument) {
                 if !event.isARepeat { state.showDocumentFind() }
@@ -57,7 +57,7 @@ struct SinMdReaderApp: App {
     @StateObject private var updater = Updater.shared
 
     var body: some Scene {
-        // Одно окно: документ и редактор у приложения одни, а WindowGroup на каждый файл
+        // Одно окно редактирования: документ и редактор у приложения одни, а WindowGroup на каждый файл
         // из Finder открывал бы новое окно с тем же веб-редактором.
         Window("SinMdReader", id: "main") {
             ContentView()
@@ -73,12 +73,19 @@ struct SinMdReaderApp: App {
         Settings {
             SettingsView(state: state, updater: updater)
         }
+
+        Window("Справка о SinMdReader", id: HelpView.windowID) {
+            HelpView(state: state)
+        }
+        .defaultSize(width: 620, height: 600)
     }
 }
 
 struct AppCommands: Commands {
     @ObservedObject var state: AppState
     @ObservedObject var updater: Updater
+    @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.isHelpWindow) private var isHelpWindow
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
@@ -100,12 +107,17 @@ struct AppCommands: Commands {
                 .disabled(!state.canSave)
             Button(ShortcutAction.saveAs.title) { state.saveAs() }
                 .keyboardShortcut(state.shortcutBinding(for: .saveAs).keyboardShortcut)
-                .disabled(state.activeTabID == nil)
+                .disabled(!state.canUseDocument)
         }
         CommandGroup(after: .saveItem) {
-            Button(ShortcutAction.closeTab.title) { state.closeActiveTab() }
-                .keyboardShortcut(state.shortcutBinding(for: .closeTab).keyboardShortcut)
-                .disabled(state.activeTabID == nil)
+            if isHelpWindow == true {
+                Button("Закрыть справку") { NSApp.keyWindow?.performClose(nil) }
+                    .keyboardShortcut("w")
+            } else {
+                Button(ShortcutAction.closeTab.title) { state.closeActiveTab() }
+                    .keyboardShortcut(state.shortcutBinding(for: .closeTab).keyboardShortcut)
+                    .disabled(state.activeTabID == nil)
+            }
             Button(ShortcutAction.nextTab.title) { state.selectTab(offset: 1) }
                 .keyboardShortcut(state.shortcutBinding(for: .nextTab).keyboardShortcut)
             Button(ShortcutAction.previousTab.title) { state.selectTab(offset: -1) }
@@ -114,23 +126,25 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .printItem) {
             Button(ShortcutAction.print.title) { state.outputDocument(.print) }
                 .keyboardShortcut(state.shortcutBinding(for: .print).keyboardShortcut)
-                .disabled(state.activeTabID == nil || state.isPreparingOutput)
+                .disabled(!state.canUseDocument || state.isPreparingOutput)
             Button(ShortcutAction.exportPDF.title) { state.outputDocument(.pdf) }
                 .keyboardShortcut(state.shortcutBinding(for: .exportPDF).keyboardShortcut)
-                .disabled(state.activeTabID == nil || state.isPreparingOutput)
+                .disabled(!state.canUseDocument || state.isPreparingOutput)
         }
         CommandGroup(before: .textEditing) {
             Button(ShortcutAction.findDocument.title) { state.showDocumentFind() }
                 .keyboardShortcut(state.shortcutBinding(for: .findDocument).keyboardShortcut)
-                .disabled(state.activeTabID == nil)
+                .disabled(!state.canUseDocument)
         }
-        CommandGroup(after: .help) {
+        CommandGroup(replacing: .help) {
+            Button("Справка о SinMdReader") { openWindow(id: HelpView.windowID) }
             Button("Горячие клавиши") { state.showShortcutSettings() }
         }
         CommandMenu("Режим") {
             ForEach(EditorMode.allCases) { mode in
                 Button(mode.title) { state.setMode(mode) }
                     .keyboardShortcut(state.shortcutBinding(for: mode.shortcutAction).keyboardShortcut)
+                    .disabled(state.isPlainText)
             }
             Divider()
             Button(ShortcutAction.increaseFont.title) { state.setDocumentFontSize(state.documentFontSize + 1) }

@@ -90,7 +90,9 @@ struct DocumentTab: Identifiable {
     var savedMarkdown: String
     var startedBlank = false
     var isNote = false
+    var isLoading = false
 
+    var isPlainText: Bool { file?.pathExtension.lowercased() == "txt" }
     var isDemo: Bool { file == nil && !startedBlank }
     var isUntitled: Bool { file == nil && startedBlank }
     var isDirty: Bool { !isDemo && markdown != savedMarkdown }
@@ -111,7 +113,7 @@ final class AppState: ObservableObject {
     private static let documentWidths = 360...2000
 
     @Published private(set) var projects: [Project] = []
-    @Published private(set) var notes: [Note] = []
+    @Published private(set) var notesTree: FileNode?
     let notesStore: NotesStore
     @Published private(set) var archivedFolders: [URL] = []
     @Published private var folderExpansion: [String: Bool] = [:]
@@ -172,6 +174,7 @@ final class AppState: ObservableObject {
     @Published private(set) var dark = false
     @Published var theme = ThemeChoice(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .system {
         didSet {
+            guard theme != oldValue else { return }
             UserDefaults.standard.set(theme.rawValue, forKey: "theme")
             applyTheme()
         }
@@ -258,7 +261,9 @@ final class AppState: ObservableObject {
     }
 
     var isDirty: Bool { activeTab?.isDirty ?? false }
-    var canSave: Bool { isDirty || activeTab?.isUntitled == true }
+    var canUseDocument: Bool { activeTab?.isLoading == false }
+    var isPlainText: Bool { activeTab?.isPlainText == true }
+    var canSave: Bool { canUseDocument && (isDirty || activeTab?.isUntitled == true) }
     var title: String { activeTab?.title ?? "SinMdReader" }
 
     var subtitle: String {
@@ -310,11 +315,11 @@ final class AppState: ObservableObject {
         }
         editor.onChange = { [weak self] id, markdown in self?.updateDocument(id, markdown: markdown) }
         editor.onToc = { [weak self] items in
-            guard let self, activeTabID != nil else { return }
+            guard let self, canUseDocument else { return }
             toc = items
         }
         editor.onMarks = { [weak self] marks in
-            guard let self, activeTabID != nil else { return }
+            guard let self, canUseDocument, !isPlainText else { return }
             activeMarks = marks
         }
         editor.onFindResult = { [weak self] id, query, result in
@@ -343,8 +348,9 @@ final class AppState: ObservableObject {
             let demo = Self.demoTab()
             tabs = [demo]
             activate(demo.id)
+        } else {
+            editor.setMode(mode)
         }
-        editor.setMode(mode)
         runSelfCheckIfAsked()
         startUpdates()
     }
@@ -364,6 +370,7 @@ final class AppState: ObservableObject {
     // MARK: Modes and tools
 
     func setMode(_ newMode: EditorMode) {
+        guard !isPlainText else { return }
         if hoveredLinkAddress != nil { hoveredLinkAddress = nil }
         mode = newMode
         editor.setMode(newMode)
@@ -387,7 +394,7 @@ final class AppState: ObservableObject {
     }
 
     func run(_ command: String) {
-        guard activeTabID != nil else { return }
+        guard canUseDocument, !isPlainText else { return }
         if command == "diagram" {
             startDiagram(.mermaid)
             return
@@ -430,7 +437,7 @@ final class AppState: ObservableObject {
     }
 
     func showDocumentFind() {
-        guard activeTabID != nil else { return }
+        guard canUseDocument else { return }
         isDocumentFindVisible = true
         documentFindFocus &+= 1
         refreshDocumentFind()
@@ -452,11 +459,11 @@ final class AppState: ObservableObject {
     private func refreshDocumentFind() {
         guard isDocumentFindVisible, let activeTabID else { return }
         documentFindResult = nil
-        editor.setFindQuery(documentFindQuery, documentID: activeTabID)
+        if canUseDocument { editor.setFindQuery(documentFindQuery, documentID: activeTabID) }
     }
 
     func startDiagram(_ type: DiagramSyntax) {
-        guard let activeTabID else { return }
+        guard canUseDocument, !isPlainText, let activeTabID else { return }
         diagramDraft = DiagramDraft(syntax: type, documentID: activeTabID)
     }
 
@@ -465,6 +472,7 @@ final class AppState: ObservableObject {
             message = "Вкладка, для которой создана диаграмма, уже закрыта."
             return
         }
+        guard !tab.isPlainText, !tab.isLoading else { return }
         if tab.isDemo {
             newTab()
         } else {
@@ -477,7 +485,7 @@ final class AppState: ObservableObject {
     }
 
     func outputDocument(_ action: DocumentOutputAction) {
-        guard !isPreparingOutput, let tab = activeTab, let window = editor.webView.window else { return }
+        guard !isPreparingOutput, let tab = activeTab, !tab.isLoading, let window = editor.webView.window else { return }
         isPreparingOutput = true
         let title = tab.file?.deletingPathExtension().lastPathComponent ?? tab.title
 
@@ -517,19 +525,27 @@ final class AppState: ObservableObject {
 
     /// Кнопка темы: переключает на противоположную видимой и запоминает выбор.
     func toggleTheme() {
-        theme = dark ? .light : .dark
+        switch theme {
+        case .light: theme = .dark
+        case .dark: theme = .light
+        case .system:
+            let systemDark = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            theme = systemDark ? .light : .dark
+        }
     }
 
-    /// Ставит тему окну и документу. До окончания запуска оформление системы ещё не известно,
-    /// поэтому тема уточняется по наблюдению за `effectiveAppearance`.
+    /// Явную тему передаём редактору сразу, системную читаем из AppKit.
     func applyTheme() {
         guard let app = NSApp else { return }
-        app.appearance = theme.appearance
-        syncDark(with: app.effectiveAppearance)
+        let appearance = theme.appearance
+        app.appearance = appearance
+        syncDark(with: appearance ?? app.effectiveAppearance)
         if appearanceObservation == nil {
-            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] app, _ in
-                let appearance = app.effectiveAppearance
-                Task { @MainActor in self?.syncDark(with: appearance) }
+            appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, theme == .system, let app = NSApp else { return }
+                    syncDark(with: app.effectiveAppearance)
+                }
             }
         }
     }
@@ -548,20 +564,77 @@ final class AppState: ObservableObject {
 
     func refreshNotes() {
         do {
-            notes = try notesStore.list()
+            notesTree = try notesStore.tree()
         } catch {
             message = "Не удалось загрузить заметки: \(error.localizedDescription)"
         }
     }
 
-    func newNote() {
+    func newNote(in folder: URL? = nil) {
         do {
-            let note = try notesStore.create()
-            refreshNotes()
+            let note = try notesStore.create(in: folder)
+            showNoteFolder(note.id.deletingLastPathComponent())
             open(note.id)
             if activeTab?.file == note.id { setMode(mode == .read ? .wysiwyg : mode) }
         } catch {
             message = "Не удалось создать заметку: \(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    func newNotesFolder(in parent: URL? = nil) -> Bool {
+        guard let name = askFolderName(title: "Новая папка заметок", value: "Новая папка") else { return false }
+        do {
+            let folder = try notesStore.createFolder(name, in: parent)
+            showNoteFolder(folder.deletingLastPathComponent())
+            return true
+        } catch {
+            message = "Не удалось создать папку заметок: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func renameNotesFolder(_ folder: URL) {
+        guard let name = askFolderName(title: "Переименовать папку заметок", value: folder.lastPathComponent) else { return }
+        do {
+            try renameNotesFolder(folder, to: name)
+        } catch {
+            message = "Не удалось переименовать папку заметок: \(error.localizedDescription)"
+        }
+    }
+
+    func renameNotesFolder(_ folder: URL, to name: String) throws {
+        let tagSource = DocumentTags.path(for: folder)
+        let destination = try notesStore.renameFolder(folder, to: name)
+        relocateNoteItems(from: folder, tagSource: tagSource, to: destination, isFolder: true)
+    }
+
+    func moveNote(_ note: Note, to folder: URL) {
+        do {
+            try moveNote(note, into: folder)
+        } catch {
+            message = "Не удалось переместить заметку: \(error.localizedDescription)"
+        }
+    }
+
+    func moveNote(_ note: Note, into folder: URL) throws {
+        let tagSource = DocumentTags.path(for: note.id)
+        let moved = try notesStore.move(note, into: folder)
+        relocateNoteItems(from: note.id, tagSource: tagSource, to: moved.id)
+    }
+
+    private func showNoteFolder(_ folder: URL) {
+        expandNoteFolder(folder)
+        refreshNotes()
+        saveSidebar()
+    }
+
+    private func expandNoteFolder(_ folder: URL) {
+        var ancestor = folder
+        let root = notesStore.root
+        while ancestor.path != root.path && Files.contains(ancestor, in: root) {
+            folderExpansion[ancestor.path] = true
+            ancestor = ancestor.deletingLastPathComponent()
         }
     }
 
@@ -577,15 +650,16 @@ final class AppState: ObservableObject {
     func renameNote(_ note: Note, to title: String) throws {
         let tagSource = DocumentTags.path(for: note.id)
         let renamed = try notesStore.rename(note, to: title)
-        let tagDestination = DocumentTags.path(for: renamed.id)
-        if tagSource != tagDestination {
-            updateDocumentTags { $0.relocate(from: tagSource, to: tagDestination) }
-        }
-        if let index = tabs.firstIndex(where: { $0.file == note.id }) {
-            tabs[index].file = renamed.id
-        }
-        if selected == note.id { selected = renamed.id }
-        refreshNotes()
+        relocateNoteItems(from: note.id, tagSource: tagSource, to: renamed.id)
+    }
+
+    private func relocateNoteItems(from source: URL, tagSource: String, to destination: URL, isFolder: Bool = false) {
+        let tagDestination = DocumentTags.path(for: destination)
+        guard tagSource != tagDestination else { return }
+        updateDocumentTags { $0.relocate(from: tagSource, to: tagDestination) }
+        if isFolder { relocateFolderExpansion(from: source, to: destination) }
+        relocateOpenFiles(from: source, to: destination)
+        showNoteFolder(destination.deletingLastPathComponent())
     }
 
     func trashNote(_ note: Note) {
@@ -741,17 +815,28 @@ final class AppState: ObservableObject {
         func relocated(_ url: URL) -> URL { Files.relocating(url, from: folder, to: destination) }
         projects = projects.map { Files.project(at: relocated($0.id)) }
         archivedFolders = archivedFolders.map(relocated)
+        relocateFolderExpansion(from: folder, to: destination)
+        relocateOpenFiles(from: folder, to: destination)
+        if notesStore.containsFolder(destination) { refreshNotes() }
+        saveSidebar()
+    }
+
+    private func relocateFolderExpansion(from folder: URL, to destination: URL) {
         let expansion = folderExpansion
         folderExpansion = expansion.filter { !Files.contains(URL(fileURLWithPath: $0.key), in: folder) }
         for (path, expanded) in expansion {
-            let newPath = relocated(URL(fileURLWithPath: path, isDirectory: true)).path
+            let newPath = Files.relocating(URL(fileURLWithPath: path, isDirectory: true),
+                                           from: folder, to: destination).path
             if newPath != path { folderExpansion[newPath] = expanded }
         }
+    }
+
+    private func relocateOpenFiles(from source: URL, to destination: URL) {
+        func relocated(_ url: URL) -> URL { Files.relocating(url, from: source, to: destination) }
         for index in tabs.indices {
             tabs[index].file = tabs[index].file.map(relocated)
         }
         selected = selected.map(relocated)
-        saveSidebar()
     }
 
     func renameFile(_ file: URL) {
@@ -787,6 +872,7 @@ final class AppState: ObservableObject {
         alert.addButton(withTitle: "В Корзину").hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
 
+        let isNoteFolder = notesStore.containsFolder(folder)
         let containedTabs = tabs.filter { $0.file.map { Files.contains($0, in: folder) } ?? false }
         for tab in containedTabs {
             guard confirmClosing(tab) else { return }
@@ -802,6 +888,10 @@ final class AppState: ObservableObject {
             tabs.removeAll { closed.contains($0.id) }
             if activeTab == nil { selectTabAfterClosing(at: previousIndex) }
             refresh()
+            if isNoteFolder {
+                updateDocumentTags { $0.removeAssignments(in: folder) }
+                refreshNotes()
+            }
             saveSidebar()
         } catch {
             message = "Не удалось переместить папку в Корзину: \(error.localizedDescription)"
@@ -816,7 +906,7 @@ final class AppState: ObservableObject {
 
     func openFromFinder(_ url: URL) {
         open(url)
-        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { reopenWindow?() }
+        reopenWindow?()
         NSApp.activate(ignoringOtherApps: true)
         if ProcessInfo.processInfo.environment["SINMD_LOG"] == "1" {
             NSLog("open: %@", url.path)
@@ -845,6 +935,13 @@ final class AppState: ObservableObject {
             if existing.id != activeTabID { activate(existing.id) }
             return existing.id
         }
+        if url.pathExtension.lowercased() == "txt" {
+            let tab = DocumentTab(id: UUID(), file: url, markdown: "", savedMarkdown: "", isLoading: true)
+            tabs.append(tab)
+            activate(tab.id)
+            readPlainText(at: url, for: tab.id)
+            return tab.id
+        }
         do {
             let text = try String(contentsOf: url, encoding: .utf8)
             let tab = DocumentTab(id: UUID(), file: url, markdown: text, savedMarkdown: text,
@@ -858,12 +955,52 @@ final class AppState: ObservableObject {
         }
     }
 
+    private func readPlainText(at url: URL, for id: DocumentTab.ID) {
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                let file = url.resolvingSymlinksInPath()
+                let values = try file.resourceValues(forKeys: [.isRegularFileKey])
+                guard values.isRegularFile == true else { throw CocoaError(.fileReadNoSuchFile) }
+                return try String(contentsOf: file, encoding: .utf8)
+            }.result
+            guard let self, let index = tabs.firstIndex(where: { $0.id == id && $0.isLoading }),
+                  let currentURL = tabs[index].file else { return }
+            if currentURL != url {
+                readPlainText(at: currentURL, for: id)
+                return
+            }
+            switch result {
+            case .success(let text):
+                var tab = tabs[index]
+                tab.markdown = text
+                tab.savedMarkdown = text
+                tab.isLoading = false
+                tabs[index] = tab
+                if activeTabID == id { loadEditor(tab) }
+            case .failure(let error):
+                closeTab(id)
+                message = "Не удалось открыть файл: \(error.localizedDescription)"
+            }
+        }
+    }
+
     func activate(_ id: DocumentTab.ID) {
         guard let tab = tabs.first(where: { $0.id == id }), activeTabID != id else { return }
         activeTabID = id
         selected = tab.file
         showTocPopover = false
-        editor.load(markdown: tab.markdown, documentID: tab.id, isNote: tab.isNote)
+        if tab.isLoading || tab.isPlainText {
+            toc = []
+            activeMarks = []
+        }
+        loadEditor(tab)
+    }
+
+    private func loadEditor(_ tab: DocumentTab) {
+        if !tab.isLoading {
+            editor.load(markdown: tab.markdown, documentID: tab.id, isNote: tab.isNote,
+                        isPlainText: tab.isPlainText, mode: mode)
+        }
         refreshDocumentFind()
     }
 
@@ -918,6 +1055,7 @@ final class AppState: ObservableObject {
     }
 
     func save() {
+        guard canUseDocument else { return }
         guard let url = currentFile else {
             saveAs()
             return
@@ -937,14 +1075,14 @@ final class AppState: ObservableObject {
     }
 
     private func saveAs(tabID: DocumentTab.ID) -> Bool {
-        guard let tab = tabs.first(where: { $0.id == tabID }) else { return false }
+        guard let tab = tabs.first(where: { $0.id == tabID }), !tab.isLoading else { return false }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = tab.file?.lastPathComponent ?? "Без названия.md"
         panel.directoryURL = projects.last?.id
         guard panel.runModal() == .OK, var url = panel.url,
               let index = tabs.firstIndex(where: { $0.id == tabID }) else { return false }
         if url.pathExtension.isEmpty {
-            url = url.appendingPathExtension("md")
+            url = url.appendingPathExtension(tab.isPlainText ? "txt" : "md")
             guard !FileManager.default.fileExists(atPath: url.path) else {
                 message = "«\(url.lastPathComponent)» уже существует. Укажите полное имя с расширением."
                 return false
@@ -964,7 +1102,11 @@ final class AppState: ObservableObject {
                 tabs[index].isNote = destinationIsNote
                 if activeTabID == tabID {
                     selected = url
-                    if tab.isNote != destinationIsNote { editor.setNoteAutosave(destinationIsNote, documentID: tabID) }
+                    if tab.isPlainText != tabs[index].isPlainText {
+                        loadEditor(tabs[index])
+                    } else if tab.isNote != destinationIsNote {
+                        editor.setNoteAutosave(destinationIsNote, documentID: tabID)
+                    }
                 }
             }
             if destinationIsNote { refreshNotes() }

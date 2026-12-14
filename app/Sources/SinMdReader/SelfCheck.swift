@@ -106,6 +106,25 @@ extension AppState {
         expect(dark == systemDark && windowDark() == systemDark && page == systemName,
                "возврат к теме системы: страница \(page)")
 
+        editor.webView.evaluateJavaScript("document.querySelector('#preview h1').dataset.themeProbe = 'kept'",
+                                         completionHandler: nil)
+        toggleTheme()
+        expect(theme == (systemDark ? .light : .dark) && dark != systemDark,
+               "кнопка темы: переключает системное оформление сразу")
+        toggleTheme()
+        expect(theme == (systemDark ? .dark : .light) && dark == systemDark,
+               "кнопка темы: повторное нажатие сразу возвращает противоположную тему")
+        await pause(0.6)
+        page = await pageTheme()
+        let keptPreview: Bool = await withCheckedContinuation { continuation in
+            editor.webView.evaluateJavaScript("document.querySelector('#preview h1')?.dataset.themeProbe === 'kept'") { value, _ in
+                continuation.resume(returning: value as? Bool ?? false)
+            }
+        }
+        expect(dark == systemDark && windowDark() == dark && page == systemName && keptPreview,
+               "кнопка темы: окно и документ совпадают, просмотр сохраняет элементы")
+        theme = .system
+
         expect(toc.count == 6, "демо-документ: 6 заголовков (получено \(toc.count))")
         expect(!isDirty, "демо-документ не помечен изменённым")
 
@@ -387,6 +406,7 @@ extension AppState {
         checkSidebarFolders(expect)
         await checkNotes(expect)
         await checkReadingLinks(expect)
+        await checkPlainText(expect)
 
         // Файл из Finder при закрытом окне: окно открывается снова, и в нём этот файл.
         let finderFile = URL(fileURLWithPath: "/tmp/sinmd-check-finder.md")
@@ -469,6 +489,38 @@ extension AppState {
         }
     }
 
+    private func checkPlainText(_ expect: (Bool, String) -> Void) async {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).txt")
+        let firstLine = "# <h1>Обычный текст</h1>"
+        let text = firstLine + "\n" + String(repeating: "Длинная строка. ", count: 25_000)
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            try text.write(to: file, atomically: true, encoding: .utf8)
+            setMode(.read)
+            guard let id = open(file) else {
+                expect(false, "текстовый файл: вкладка открывается")
+                return
+            }
+            defer { closeTab(id) }
+            expect(activeTab?.isLoading == true && !canSave, "текстовый файл: чтение началось в фоне")
+            expect(open(file) == id, "текстовый файл: повторное открытие использует ту же вкладку")
+            await pause(0.7)
+            let visible: Bool = await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("""
+                    !document.getElementById('source').hidden &&
+                    document.getElementById('preview').hidden &&
+                    document.querySelector('#source .cm-line')?.textContent === \(jsString(firstLine))
+                    """) { value, _ in
+                        continuation.resume(returning: value as? Bool ?? false)
+                    }
+            }
+            expect(canUseDocument && isPlainText && markdown == text && !isDirty && toc.isEmpty && visible,
+                   "текстовый файл: длинная строка открывается, Markdown и HTML остаются обычным текстом")
+        } catch {
+            expect(false, "текстовый файл: \(error.localizedDescription)")
+        }
+    }
+
     private func checkNotes(_ expect: (Bool, String) -> Void) async {
         let noteTag = DocumentTag(name: "Личное", color: .purple)
         let folderTag = DocumentTag(name: "Папка заметок", color: .orange)
@@ -485,10 +537,11 @@ extension AppState {
             }
         }
         newNote()
-        guard let note = notes.first, activeTab?.isNote == true, currentFile == note.id else {
-            expect(false, "заметки: новая заметка открывается в редакторе и появляется в списке (список \(notes.count), \(message ?? "без ошибки"))")
+        guard let file = currentFile, activeTab?.isNote == true, notesTree?.fileBranch(to: file) != nil else {
+            expect(false, "заметки: новая заметка открывается в редакторе и появляется в списке (\(message ?? "без ошибки"))")
             return
         }
+        let note = Note(id: file)
         await pause(0.5)
         editor.webView.evaluateJavaScript("sinmd.insert('Текст личной заметки')", completionHandler: nil)
         await pause(0.5)
@@ -498,7 +551,7 @@ extension AppState {
         do {
             let second = try notesStore.create()
             refreshNotes()
-            expect(notes.count == 2 && second.id != note.id,
+            expect(notesTree?.children?.count == 2 && second.id != note.id,
                    "заметки: новые заметки получают разные имена")
             updateDocumentTags {
                 $0.save(noteTag)
@@ -510,16 +563,54 @@ extension AppState {
                    documentTags.matches(at: second.id, inheriting: false).isEmpty,
                    "заметки: у каждой заметки собственные теги без наследования от папки хранения")
             try renameNote(note, to: "Переименованная заметка")
-            let renamedFile = currentFile
-            expect(title == "Переименованная заметка" && notes.contains { $0.id == renamedFile },
+            guard let renamedFile = currentFile else {
+                expect(false, "заметки: у переименованной заметки есть путь")
+                return
+            }
+            expect(title == "Переименованная заметка" && notesTree?.fileBranch(to: renamedFile) != nil,
                    "заметки: переименование обновляет список и открытую вкладку")
             closeActiveTab()
-            if let renamedFile { open(renamedFile) }
+            open(renamedFile)
             expect(activeTab?.isNote == true && markdown.contains("Текст личной заметки"),
                    "заметки: сохранённый текст восстанавливается после повторного открытия")
-            expect(renamedFile.map { documentTags.directIDs(at: $0) } == [noteTag.id] &&
+            expect(documentTags.directIDs(at: renamedFile) == [noteTag.id] &&
                    documentTags.directIDs(at: note.id).isEmpty,
                    "заметки: теги сохраняются при переименовании и повторном открытии")
+            let folder = try notesStore.createFolder("Работа")
+            let nested = try notesStore.createFolder("Черновики", in: folder)
+            let nestedNote = try notesStore.create(in: nested)
+            expect(notesStore.contains(nestedNote.id) && nestedNote.id.deletingLastPathComponent().path == nested.path,
+                   "заметки: новую заметку можно создать сразу в подпапке")
+            let beforeMove = activeTabID
+            try moveNote(Note(id: renamedFile), into: nested)
+            guard let moved = currentFile else {
+                expect(false, "заметки: у перемещённой заметки есть путь")
+                return
+            }
+            expect(activeTabID == beforeMove && notesStore.contains(moved) &&
+                   notesTree?.fileBranch(to: moved)?.map(\.lastPathComponent).suffix(3)
+                       .elementsEqual(["Работа", "Черновики", "Переименованная заметка.md"]) == true &&
+                   documentTags.directIDs(at: moved) == [noteTag.id] &&
+                   documentTags.directIDs(at: renamedFile).isEmpty,
+                   "заметки: перенос сохраняет вкладку, теги и путь в дереве")
+            expect(notesTree?.matchingFileNames("переименованная")?.fileBranch(to: moved) != nil &&
+                   notesTree?.matchingFileNames("переименованная")?.fileBranch(to: nestedNote.id) == nil,
+                   "заметки: поиск сохраняет ветку найденной заметки")
+            try renameNotesFolder(folder, to: "Проекты")
+            guard let relocated = currentFile else {
+                expect(false, "заметки: у заметки в переименованной папке есть путь")
+                return
+            }
+            expect(activeTabID == beforeMove && notesTree?.fileBranch(to: moved) == nil &&
+                   notesTree?.fileBranch(to: relocated)?.map(\.lastPathComponent).suffix(3)
+                       .elementsEqual(["Проекты", "Черновики", "Переименованная заметка.md"]) == true &&
+                   documentTags.directIDs(at: relocated) == [noteTag.id] &&
+                   notesTree?.fileBranch(to: second.id) != nil,
+                   "заметки: переименование папки переносит ветку и сохраняет заметки в корне")
+            editor.webView.evaluateJavaScript("sinmd.insert('Правка после перемещения')", completionHandler: nil)
+            await pause(0.5)
+            expect((try? String(contentsOf: relocated, encoding: .utf8))?.contains("Правка после перемещения") == true,
+                   "заметки: автосохранение пишет по новому пути")
         } catch {
             expect(false, "заметки: \(error.localizedDescription)")
         }
@@ -598,6 +689,10 @@ extension AppState {
                    [folder, subfolder, file].map { $0.resolvingSymlinksInPath().path } &&
                    tree.fileBranch(to: neighbor) == nil,
                    "панель: путь к файлу в дереве содержит все родительские папки")
+            let expandedRows = tree.visibleRows { _, _ in true }
+            let collapsedRows = tree.visibleRows { _, depth in depth == 0 }
+            expect(expandedRows.map(\.depth) == [0, 1, 2, 1] && collapsedRows.map(\.depth) == [0, 1, 1],
+                   "панель: уровни видимых строк соответствуют вложенности раскрытых папок")
 
             var work = DocumentTag(name: "Работа", color: .green)
             let review = DocumentTag(name: "Проверка", color: .orange)

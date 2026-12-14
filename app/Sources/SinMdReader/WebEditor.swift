@@ -29,7 +29,7 @@ struct DocumentFindResult {
 /// What the app asks of the document view. The web editor answers it today; a
 /// native editor can answer the same calls later without touching the app.
 protocol DocumentEditor: AnyObject {
-    func load(markdown: String, documentID: UUID, isNote: Bool)
+    func load(markdown: String, documentID: UUID, isNote: Bool, isPlainText: Bool, mode: EditorMode)
     func setMode(_ mode: EditorMode)
     func run(command: String)
     func setLink(_ href: String)
@@ -55,7 +55,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     var onFindResult: ((UUID, String, DocumentFindResult) -> Void)?
 
     private var ready = false
-    private var pending: [String] = []
+    private var pending: [(WKWebView) -> Void] = []
     /// SINMD_LOG=1 reports the bridge's traffic, for checking a build.
     private let logging = ProcessInfo.processInfo.environment["SINMD_LOG"] == "1"
 
@@ -74,17 +74,31 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     }
 
     private func call(_ script: String) {
+        whenReady { $0.evaluateJavaScript(script, completionHandler: nil) }
+    }
+
+    private func whenReady(_ operation: @escaping (WKWebView) -> Void) {
         if ready {
-            webView.evaluateJavaScript(script, completionHandler: nil)
+            operation(webView)
         } else {
-            pending.append(script)
+            pending.append(operation)
         }
     }
 
     // MARK: DocumentEditor
 
-    func load(markdown: String, documentID: UUID, isNote: Bool) {
-        call("sinmd.load(\(jsString(markdown)), \(jsString(documentID.uuidString)), \(isNote))")
+    func load(markdown: String, documentID: UUID, isNote: Bool, isPlainText: Bool, mode: EditorMode) {
+        if isPlainText {
+            whenReady { view in
+                view.callAsyncJavaScript(
+                    "sinmd.load(text, documentID, false, true, mode)",
+                    arguments: ["text": markdown, "documentID": documentID.uuidString, "mode": mode.rawValue],
+                    in: nil, in: .page
+                ) { _ in }
+            }
+        } else {
+            call("sinmd.load(\(jsString(markdown)), \(jsString(documentID.uuidString)), \(isNote), false, \(jsString(mode.rawValue)))")
+        }
     }
 
     func setNoteAutosave(_ enabled: Bool, documentID: UUID) {
@@ -156,7 +170,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
             ready = true
             let queued = pending
             pending.removeAll()
-            for script in queued { webView.evaluateJavaScript(script, completionHandler: nil) }
+            for operation in queued { operation(webView) }
         case "change":
             if let rawID = body["documentID"] as? String, let id = UUID(uuidString: rawID),
                let markdown = body["markdown"] as? String {

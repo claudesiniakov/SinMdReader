@@ -186,7 +186,7 @@ struct TabTagIndicator: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 4)
+                .frame(minWidth: 16, minHeight: 20)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
