@@ -50,6 +50,19 @@ enum ReadingLink {
         }
     }
 
+    static func previewAddress(_ href: String, from document: URL?) -> String {
+        switch try? resolve(href, from: document) {
+        case .external(let url):
+            return url.absoluteString
+        case .document(let url, let fragment):
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            parts?.fragment = fragment
+            return parts?.string ?? url.absoluteString
+        case .fragment, nil:
+            return href
+        }
+    }
+
     private enum LinkError: LocalizedError {
         case missingBase, invalidAddress, unsupportedAddress, unsupportedDocument
 

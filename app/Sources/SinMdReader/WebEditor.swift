@@ -49,6 +49,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     var onToc: (([TocItem]) -> Void)?
     var onMarks: ((Set<String>) -> Void)?
     var onLink: ((String, UUID, Bool) -> Void)?
+    var onLinkHover: ((String?, UUID, EditorMode) -> Void)?
     var onMissingFragment: ((UUID, String) -> Void)?
     var onFindResult: ((UUID, String, DocumentFindResult) -> Void)?
 
@@ -175,6 +176,11 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
             if let href = body["href"] as? String, let rawID = body["documentID"] as? String,
                let id = UUID(uuidString: rawID), let inReading = body["inReading"] as? Bool {
                 onLink?(href, id, inReading)
+            }
+        case "link-hover":
+            if let rawID = body["documentID"] as? String, let id = UUID(uuidString: rawID),
+               let rawMode = body["mode"] as? String, let mode = EditorMode(rawValue: rawMode) {
+                onLinkHover?(body["href"] as? String, id, mode)
             }
         case "missing-fragment":
             if let fragment = body["fragment"] as? String, let rawID = body["documentID"] as? String,

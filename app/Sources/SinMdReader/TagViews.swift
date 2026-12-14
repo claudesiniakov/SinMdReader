@@ -30,12 +30,17 @@ private extension DocumentTagColor {
 
 private struct TagDot: View {
     let color: DocumentTagColor
+    var size: CGFloat = 8
+    var outlined = false
 
     var body: some View {
         Circle()
-            .fill(color.color)
-            .overlay { Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5) }
-            .frame(width: 8, height: 8)
+            .fill(outlined ? Color.clear : color.color)
+            .overlay {
+                Circle().strokeBorder(outlined ? color.color : Color.primary.opacity(0.25),
+                                      lineWidth: outlined ? 1.5 : 0.5)
+            }
+            .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }
@@ -46,7 +51,7 @@ private struct TagLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             TagDot(color: tag.color)
-            Text(tag.name)
+            Text(tag.name).lineLimit(1)
         }
     }
 }
@@ -57,9 +62,12 @@ struct SidebarTagFilter: View {
     @State private var showFilters = false
 
     var body: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 5) {
             Button { showFilters.toggle() } label: {
-                Label(selected.isEmpty ? "Теги" : "Теги · \(selected.count)", systemImage: "tag")
+                HStack(spacing: 6) {
+                    Label("Фильтр по тегам", systemImage: "tag")
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
             }
             .popover(isPresented: $showFilters, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -91,12 +99,60 @@ struct SidebarTagFilter: View {
                 .frame(width: 240)
             }
             .hoverHint("Фильтр по тегам")
-            Spacer(minLength: 0)
+            if !selected.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(tags.filter { selected.contains($0.id) }) { tag in
+                            Button { selected.remove(tag.id) } label: {
+                                HStack(spacing: 5) {
+                                    TagLabel(tag: tag).frame(maxWidth: 110)
+                                    Image(systemName: "xmark").font(.caption2)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.quaternary, in: Capsule())
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Снять фильтр «\(tag.name)»")
+                            .help("Снять фильтр «\(tag.name)»")
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.borderless)
         .font(.callout)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
+    }
+}
+
+struct SidebarTagMarkers: View {
+    let matches: [DocumentTagMatch]
+
+    var body: some View {
+        if !matches.isEmpty {
+            let sorted = matches.filter(\.isDirect) + matches.filter { !$0.isDirect }
+            let summary = sorted.map { match in
+                let folders = match.folders.map(\.lastPathComponent).joined(separator: ", ")
+                return match.isDirect ? match.tag.name : "\(match.tag.name) — от папки \(folders)"
+            }.joined(separator: "\n")
+            HStack(spacing: 4) {
+                ForEach(sorted.prefix(2)) { match in
+                    TagDot(color: match.tag.color, outlined: !match.isDirect)
+                }
+                if sorted.count > 2 {
+                    Text("+\(sorted.count - 2)").font(.caption2.monospacedDigit())
+                }
+            }
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary)
+            .help(summary)
+        }
     }
 }
 
@@ -108,7 +164,8 @@ struct TabTagIndicator: View {
         if let first = matches.first(where: { $0.isDirect }) ?? matches.first {
             Button { showTags.toggle() } label: {
                 HStack(spacing: 3) {
-                    TagDot(color: first.tag.color)
+                    Image(systemName: "tag.fill")
+                        .foregroundStyle(first.tag.color.color)
                     if matches.count > 1 {
                         Text(matches.count, format: .number)
                             .font(.caption2.monospacedDigit())
@@ -155,36 +212,43 @@ struct TagManager: View {
     let target: DocumentTagTarget
     @State private var draft: DocumentTag?
     @State private var removal: DocumentTag?
+    @State private var showPalette = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Теги · \(target.url.lastPathComponent)")
+            Text(target.isFolder ? "Теги папки «\(target.url.lastPathComponent)»"
+                 : "Теги файла «\(target.url.lastPathComponent)»")
                 .font(.headline)
                 .lineLimit(1)
                 .help(target.url.path)
-            List(state.documentTags.definitions) { tag in
-                HStack {
-                    Toggle(isOn: Binding(get: { state.documentTags.directIDs(at: target.url).contains(tag.id) },
-                                         set: { assigned in
-                                             state.updateDocumentTags { $0.set(tag.id, on: target.url, assigned: assigned) }
-                                         })) {
-                        TagLabel(tag: tag)
+            if state.documentTags.definitions.isEmpty {
+                Text("Тегов пока нет").foregroundStyle(.secondary)
+            } else {
+                let assignedIDs = state.documentTags.directIDs(at: target.url)
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(state.documentTags.definitions) { tag in
+                            HStack {
+                                Toggle(isOn: Binding(get: { assignedIDs.contains(tag.id) }, set: { assigned in
+                                    state.updateDocumentTags { $0.set(tag.id, on: target.url, assigned: assigned) }
+                                })) {
+                                    TagLabel(tag: tag)
+                                }
+                                .toggleStyle(.checkbox)
+                                Spacer()
+                                Button { draft = tag } label: {
+                                    Label("Изменить тег", systemImage: "pencil").labelStyle(.iconOnly)
+                                }
+                                .buttonStyle(.borderless)
+                                .hoverHint("Изменить название или цвет")
+                            }
+                            .frame(height: 27)
+                        }
                     }
-                    .toggleStyle(.checkbox)
-                    Spacer()
-                    Button { draft = tag } label: {
-                        Label("Изменить тег", systemImage: "pencil").labelStyle(.iconOnly)
-                    }
-                    .buttonStyle(.borderless)
-                    .hoverHint("Изменить название или цвет")
+                    .padding(.trailing, 8)
                 }
+                .frame(height: CGFloat(min(state.documentTags.definitions.count, 6)) * 29)
             }
-            .overlay {
-                if state.documentTags.definitions.isEmpty {
-                    Text("Тегов пока нет").foregroundStyle(.secondary)
-                }
-            }
-            .frame(minHeight: 150)
 
             if let draft {
                 editFields(for: draft)
@@ -198,7 +262,7 @@ struct TagManager: View {
             }
         }
         .padding(16)
-        .frame(width: 420, height: 340)
+        .frame(width: 420)
         .alert("Удалить тег «\(removal?.name ?? "")»?",
                isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                presenting: removal) { tag in
@@ -221,14 +285,43 @@ struct TagManager: View {
             HStack {
                 TextField("Название тега", text: Binding(get: { draft?.name ?? "" }, set: { draft?.name = $0 }))
                     .textFieldStyle(.roundedBorder)
-                Picker("Цвет", selection: Binding(get: { draft?.color ?? .blue }, set: { draft?.color = $0 })) {
-                    ForEach(DocumentTagColor.allCases) { color in
-                        Label { Text(color.title) } icon: { Image(systemName: "circle.fill").foregroundStyle(color.color) }
-                            .tag(color)
+                Button { showPalette.toggle() } label: {
+                    HStack(spacing: 6) {
+                        TagDot(color: tag.color, size: 12)
+                        Text(tag.color.title)
+                        Image(systemName: "chevron.down").font(.caption2)
                     }
                 }
-                .labelsHidden()
-                TagDot(color: tag.color)
+                .accessibilityLabel("Цвет тега")
+                .accessibilityValue(tag.color.title)
+                .popover(isPresented: $showPalette, arrowEdge: .bottom) {
+                    VStack(spacing: 2) {
+                        ForEach(DocumentTagColor.allCases) { color in
+                            Button {
+                                draft?.color = color
+                                showPalette = false
+                            } label: {
+                                HStack(spacing: 8) {
+                                    TagDot(color: color, size: 12)
+                                    Text(color.title)
+                                    Spacer()
+                                    if color == tag.color {
+                                        Image(systemName: "checkmark").accessibilityHidden(true)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(color == tag.color ? Color.accentColor.opacity(0.12) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 4))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(color == tag.color ? .isSelected : [])
+                        }
+                    }
+                    .padding(8)
+                    .frame(width: 166)
+                }
             }
             if !name.isEmpty && !canSave {
                 Text("Тег с таким названием уже есть.").font(.caption).foregroundStyle(.secondary)

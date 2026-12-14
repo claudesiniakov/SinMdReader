@@ -358,6 +358,7 @@ window.sinmd = {
     // Send delayed edits with the old document ID before loading the next tab.
     if (syncTimer) syncFromWysiwyg();
     if (state.documentID !== documentID) {
+      clearLinkHover();
       fragmentRequest++;
       finder.setQuery('', state.mode);
     }
@@ -383,6 +384,7 @@ window.sinmd = {
   },
 
   setMode(mode) {
+    clearLinkHover();
     if (syncTimer) syncFromWysiwyg();
     if (state.mode === 'source' && mode !== 'source') {
       loading = true;
@@ -550,10 +552,47 @@ window.sinmd = {
   },
 };
 
+let hoveredHref = null;
+let pointerPosition = null;
+
+function anchorHref(anchor) {
+  return anchor?.getAttribute('href') ?? anchor?.getAttribute('xlink:href') ?? null;
+}
+
+function updateLinkHover(target) {
+  const anchor = target?.closest?.('a');
+  const root = state.mode === 'read' ? $('preview') : state.mode === 'wysiwyg' ? $('wysiwyg') : null;
+  const href = anchor && root?.contains(anchor) ? anchorHref(anchor) : null;
+  if (hoveredHref === href) return;
+  hoveredHref = href;
+  if (state.documentID) post('link-hover', { href, documentID: state.documentID, mode: state.mode });
+}
+
+function clearLinkHover() {
+  pointerPosition = null;
+  updateLinkHover(null);
+}
+
+function trackLinkHover(event) {
+  pointerPosition = { x: event.clientX, y: event.clientY };
+  updateLinkHover(event.target);
+}
+
+document.addEventListener('pointerover', trackLinkHover);
+document.addEventListener('pointermove', trackLinkHover);
+document.addEventListener('pointerout', (event) => {
+  if (event.relatedTarget) updateLinkHover(event.relatedTarget);
+  else clearLinkHover();
+});
+document.addEventListener('scroll', () => {
+  if (pointerPosition) updateLinkHover(document.elementFromPoint(pointerPosition.x, pointerPosition.y));
+}, true);
+window.addEventListener('blur', clearLinkHover);
+
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('a');
   if (!a) return;
-  const raw = a.getAttribute('href') ?? a.getAttribute('xlink:href');
+  const raw = anchorHref(a);
   if (raw === null) return;
   const inReading = state.mode === 'read' && $('preview').contains(a);
   const href = !inReading && typeof a.href === 'string' ? a.href : raw;

@@ -391,9 +391,26 @@ extension AppState {
                 return
             }
             await pause(0.5)
+            editor.webView.evaluateJavaScript("""
+                document.querySelector('#preview a').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+                """, completionHandler: nil)
+            await pause(0.25)
+            let hovered = hoveredLinkAddress.flatMap { URLComponents(string: $0) }
+            expect(hovered?.url?.standardizedFileURL.deletingPathExtension().lastPathComponent == "Linked File" &&
+                   hovered?.fragment == "нужный-раздел",
+                   "ссылки: наведение показывает путь к документу и якорь")
+            editor.webView.evaluateJavaScript("""
+                document.querySelector('#preview a').dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+                """, completionHandler: nil)
+            await pause(0.25)
+            expect(hoveredLinkAddress == nil, "ссылки: при уходе указателя адрес исчезает")
+            updateHoveredLink("https://example.com/guide#install", from: sourceID, mode: .read)
+            expect(hoveredLinkAddress == "https://example.com/guide#install", "ссылки: внешний адрес показан целиком")
             followLink("Linked%20File.md#нужный-раздел", from: sourceID, inReading: true)
             expect(currentFile?.standardizedFileURL.path == target.standardizedFileURL.path && activeTabID != sourceID,
                    "ссылки: относительный Markdown-файл открывается во вкладке")
+            updateHoveredLink("https://example.com/old", from: sourceID, mode: .read)
+            expect(hoveredLinkAddress == nil, "ссылки: переключение вкладки очищает адрес, старые события игнорируются")
             await pause(0.5)
             let arrived: Bool = await withCheckedContinuation { continuation in
                 editor.webView.evaluateJavaScript("document.getElementById('нужный-раздел')?.getBoundingClientRect().top < 40 && document.scrollingElement.scrollTop > 0") { value, _ in
@@ -521,6 +538,10 @@ extension AppState {
                    "поиск файлов: регистр не важен, остаются совпавший файл и путь к нему")
             expect(tree.matchingFileNames("нет совпадений") == nil && tree.matchingFileNames("") == tree,
                    "поиск файлов: пустой результат и восстановление полного дерева")
+            expect(tree.fileBranch(to: file)?.map { $0.resolvingSymlinksInPath().path } ==
+                   [folder, subfolder, file].map { $0.resolvingSymlinksInPath().path } &&
+                   tree.fileBranch(to: neighbor) == nil,
+                   "панель: путь к файлу в дереве содержит все родительские папки")
 
             var work = DocumentTag(name: "Работа", color: .green)
             let review = DocumentTag(name: "Проверка", color: .orange)

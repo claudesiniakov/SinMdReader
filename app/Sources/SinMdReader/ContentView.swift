@@ -7,6 +7,7 @@ struct ContentView: View {
     @EnvironmentObject private var updater: Updater
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
 
     /// Панель, закрытая перетаскиванием края, становится «скрытой».
     private var panelShown: Binding<Bool> {
@@ -22,7 +23,7 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 240, max: 360)
         } detail: {
@@ -30,6 +31,9 @@ struct ContentView: View {
         }
         .navigationTitle(state.title)
         .navigationSubtitle(state.subtitle)
+        .onChange(of: state.sidebarReveal) { _, file in
+            if file != nil { columnVisibility = .all }
+        }
         .inspector(isPresented: panelShown) {
             if state.inspectorLayout == .compact {
                 CompactInspector()
@@ -164,11 +168,26 @@ struct Sidebar: View {
                 SidebarTagFilter(tags: state.documentTags.definitions, selected: $selectedTagIDs)
             }
 
-            List(selection: selection) {
-                if section == .folders { folderRows }
-                else { noteRows }
+            ScrollViewReader { reader in
+                List(selection: selection) {
+                    if section == .folders { folderRows }
+                    else { noteRows }
+                }
+                .listStyle(.sidebar)
+                .task(id: state.sidebarReveal) {
+                    guard let file = state.sidebarReveal else { return }
+                    section = .folders
+                    if !visibleRoots.contains(where: { $0.fileBranch(to: file) != nil }) {
+                        fileSearch = ""
+                        selectedTagIDs.removeAll()
+                    }
+                    collapsedSearchFolders.removeAll()
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    reader.scrollTo(file, anchor: .center)
+                    state.sidebarReveal = nil
+                }
             }
-            .listStyle(.sidebar)
         }
         .onChange(of: fileSearch) { _, _ in collapsedSearchFolders.removeAll() }
         .onChange(of: selectedTagIDs) { _, _ in collapsedSearchFolders.removeAll() }
@@ -178,12 +197,18 @@ struct Sidebar: View {
         }
     }
 
-    @ViewBuilder private var folderRows: some View {
-        let query = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        let searching = !query.isEmpty || !selectedTagIDs.isEmpty
-        let roots = state.projects.compactMap {
+    private var fileQuery: String { fileSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var visibleRoots: [FileNode] {
+        let query = fileQuery
+        return state.projects.compactMap {
             state.documentTags.filteredTree($0.root, query: query, ids: selectedTagIDs)
         }
+    }
+
+    @ViewBuilder private var folderRows: some View {
+        let searching = !fileQuery.isEmpty || !selectedTagIDs.isEmpty
+        let roots = visibleRoots
         if searching && roots.isEmpty {
             Text(selectedTagIDs.isEmpty ? "Файлы не найдены" : "Нет совпадений").foregroundStyle(.secondary)
         } else if !searching && state.projects.isEmpty && state.archivedFolders.isEmpty {
@@ -192,7 +217,7 @@ struct Sidebar: View {
         ForEach(roots) { folder in
             SidebarFolderRow(folder: folder, isProject: true,
                              collapsedSearchFolders: searching ? $collapsedSearchFolders : nil,
-                             showExtensions: !query.isEmpty)
+                             showExtensions: !fileQuery.isEmpty)
         }
         if !searching && !state.archivedFolders.isEmpty {
             DisclosureGroup(isExpanded: $archiveExpanded) {
@@ -202,6 +227,7 @@ struct Sidebar: View {
                             .lineLimit(1)
                             .help(folder.path)
                         Spacer()
+                        SidebarTagMarkers(matches: state.documentTags.matches(at: folder))
                         Button { state.addFolders([folder], openFirst: false) } label: {
                             Label("Вернуть из архива", systemImage: "arrow.uturn.backward")
                                 .labelStyle(.iconOnly)
@@ -211,7 +237,7 @@ struct Sidebar: View {
                     }
                     .contextMenu {
                         Button("Вернуть из архива") { state.addFolders([folder], openFirst: false) }
-                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder) }
+                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder, isFolder: true) }
                         Button("Переименовать…") { state.renameFolder(folder) }
                         Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                         Divider()
@@ -299,35 +325,46 @@ private struct SidebarFolderRow: View {
                     SidebarFolderRow(folder: node, collapsedSearchFolders: collapsedSearchFolders,
                                      showExtensions: showExtensions)
                 } else {
-                    Label(showExtensions ? node.name : node.id.deletingPathExtension().lastPathComponent,
-                          systemImage: "text.document")
-                        .lineLimit(1)
-                        .tag(node.id)
-                        .help(node.id.path)
-                        .contextMenu {
-                            Button("Теги…") { state.tagTarget = DocumentTagTarget(url: node.id) }
-                            Button("Переименовать…") { state.renameFile(node.id) }
-                        }
+                    HStack {
+                        Label(showExtensions ? node.name : node.id.deletingPathExtension().lastPathComponent,
+                              systemImage: "text.document")
+                            .lineLimit(1)
+                            .help(node.id.path)
+                        Spacer(minLength: 4)
+                        SidebarTagMarkers(matches: state.documentTags.matches(at: node.id))
+                    }
+                    .contentShape(Rectangle())
+                    .tag(node.id)
+                    .id(node.id)
+                    .contextMenu {
+                        Button("Теги…") { state.tagTarget = DocumentTagTarget(url: node.id) }
+                        Button("Переименовать…") { state.renameFile(node.id) }
+                    }
                 }
             }
         } label: {
-            Label(folder.name, systemImage: expanded.wrappedValue ? "folder.fill" : "folder")
-                .lineLimit(1)
-                .fontWeight(isProject ? .semibold : .regular)
-                .hoverHint(folder.id.path)
-                .contextMenu {
-                    Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
-                    Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder.id) }
-                    Button("Переименовать…") { state.renameFolder(folder.id) }
-                    Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.id]) }
-                    Button("Обновить дерево") { state.refresh() }
-                    Divider()
-                    if isProject {
-                        Button("В архив") { state.archiveFolder(folder.id) }
-                        Button("Убрать из списка") { state.removeFolderFromSidebar(folder.id) }
-                    }
-                    Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder.id) }
+            HStack {
+                Label(folder.name, systemImage: expanded.wrappedValue ? "folder.fill" : "folder")
+                    .lineLimit(1)
+                    .fontWeight(isProject ? .semibold : .regular)
+                    .hoverHint(folder.id.path)
+                Spacer(minLength: 4)
+                SidebarTagMarkers(matches: state.documentTags.matches(at: folder.id))
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button("Новая подпапка…") { state.newSubfolder(in: folder.id) }
+                Button("Теги…") { state.tagTarget = DocumentTagTarget(url: folder.id, isFolder: true) }
+                Button("Переименовать…") { state.renameFolder(folder.id) }
+                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.id]) }
+                Button("Обновить дерево") { state.refresh() }
+                Divider()
+                if isProject {
+                    Button("В архив") { state.archiveFolder(folder.id) }
+                    Button("Убрать из списка") { state.removeFolderFromSidebar(folder.id) }
                 }
+                Button("Переместить в Корзину…", role: .destructive) { state.trashFolder(folder.id) }
+            }
         }
     }
 }
@@ -352,13 +389,20 @@ struct EditorPane: View {
             }
             Divider()
             HStack(spacing: 14) {
-                if state.activeTab != nil {
+                if let address = state.hoveredLinkAddress {
+                    Text(verbatim: address)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if state.activeTab != nil {
                     Text("\(state.words) слов")
                     Text("\(state.markdown.count) символов")
                     Text("≈ \(max(1, state.words / 200)) мин чтения")
                     Text(state.mode.title)
+                    Spacer()
+                } else {
+                    Spacer()
                 }
-                Spacer()
                 if state.isDirty { Label("не сохранено", systemImage: "circle.fill").labelStyle(.titleAndIcon) }
                 if let tab = state.activeTab { Text(tab.isDemo ? "демо" : tab.isNote ? "Заметка" : "UTF-8 · Markdown") }
                 if let badge = updater.badge {
@@ -815,6 +859,8 @@ struct TabChip: View {
             }
             Text(tab.title)
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: active ? 250 : 185, alignment: .leading)
                 .help(tab.file?.path ?? (tab.isDemo ? "демо-документ" : tab.title))
                 .foregroundStyle(active ? .primary : .secondary)
             if active, !tab.isNote, let file = tab.file {
@@ -855,6 +901,9 @@ struct TabChip: View {
         .contextMenu {
             if !tab.isNote, let file = tab.file {
                 Button("Теги…") { state.tagTarget = DocumentTagTarget(url: file) }
+                if state.sidebarBranch(to: file) != nil {
+                    Button("Показать в дереве") { state.revealTabInSidebar(tab) }
+                }
             }
             Button("Закрыть") { state.closeTab(tab.id) }
             Button("Закрыть остальные") { state.closeOtherTabs(tab.id) }

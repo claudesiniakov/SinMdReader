@@ -6,6 +6,15 @@ struct FileNode: Identifiable, Hashable {
     let isDirectory: Bool
     var children: [FileNode]?
 
+    func fileBranch(to file: URL) -> [URL]? {
+        if !isDirectory {
+            return id.standardizedFileURL.path == file.standardizedFileURL.path ? [id] : nil
+        }
+        guard Files.contains(file, in: id),
+              let branch = children?.lazy.compactMap({ $0.fileBranch(to: file) }).first else { return nil }
+        return [id] + branch
+    }
+
     func matchingFileNames(_ query: String, accepts: ((URL) -> Bool)? = nil, inherited: Bool = false) -> Self? {
         guard !query.isEmpty || accepts != nil else { return self }
         let accepted = inherited || (accepts?(id) ?? true)

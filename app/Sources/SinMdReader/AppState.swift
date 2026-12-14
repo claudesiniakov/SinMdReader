@@ -119,9 +119,13 @@ final class AppState: ObservableObject {
     @Published private(set) var documentTags = DocumentTags()
     @Published var tagTarget: DocumentTagTarget?
     @Published var selected: URL?
+    @Published var sidebarReveal: URL?
     @Published var tabs: [DocumentTab] = []
-    @Published var activeTabID: DocumentTab.ID?
+    @Published var activeTabID: DocumentTab.ID? {
+        didSet { if activeTabID != oldValue && hoveredLinkAddress != nil { hoveredLinkAddress = nil } }
+    }
     @Published var mode: EditorMode = .read
+    @Published private(set) var hoveredLinkAddress: String?
     @Published private(set) var documentFontSize = AppState.defaultDocumentFontSize
     @Published var toc: [TocItem] = []
     @Published private(set) var isDocumentFindVisible = false
@@ -251,11 +255,12 @@ final class AppState: ObservableObject {
         guard let tab = activeTab else { return "" }
         guard let file = tab.file else { return tab.isUntitled ? "Новый документ" : "демо-документ" }
         if tab.isNote { return isDirty ? "Заметка • не сохранена" : "Заметка" }
-        let folder = projects.first { Files.contains(file, in: $0.id) }
+        let parent = file.deletingLastPathComponent().standardizedFileURL
+        let folder = projects.first { Files.contains(parent, in: $0.id) }
         let shown = folder.flatMap { $0.id.path == "/" ? nil : $0 }.map {
-            file.standardizedFileURL.pathComponents.dropFirst($0.id.pathComponents.count - 1).joined(separator: "/")
+            parent.pathComponents.dropFirst($0.id.pathComponents.count - 1).joined(separator: "/")
         }
-        return (shown ?? file.path) + (isDirty ? " • не сохранено" : "")
+        return (shown ?? parent.path) + (isDirty ? " • не сохранено" : "")
     }
 
     var words: Int {
@@ -305,6 +310,9 @@ final class AppState: ObservableObject {
         editor.onLink = { [weak self] href, id, inReading in
             self?.followLink(href, from: id, inReading: inReading)
         }
+        editor.onLinkHover = { [weak self] href, id, mode in
+            self?.updateHoveredLink(href, from: id, mode: mode)
+        }
         editor.onMissingFragment = { [weak self] id, fragment in
             guard let self, activeTabID == id else { return }
             message = "Раздел «\(fragment)» не найден."
@@ -336,8 +344,15 @@ final class AppState: ObservableObject {
     // MARK: Modes and tools
 
     func setMode(_ newMode: EditorMode) {
+        if hoveredLinkAddress != nil { hoveredLinkAddress = nil }
         mode = newMode
         editor.setMode(newMode)
+    }
+
+    func updateHoveredLink(_ href: String?, from id: DocumentTab.ID, mode: EditorMode) {
+        guard let tab = activeTab, tab.id == id, self.mode == mode else { return }
+        let address: String? = href.flatMap { $0.isEmpty ? nil : ReadingLink.previewAddress($0, from: tab.file) }
+        if hoveredLinkAddress != address { hoveredLinkAddress = address }
     }
 
     func setDocumentFontSize(_ size: Int) {
@@ -629,6 +644,19 @@ final class AppState: ObservableObject {
     func setFolderExpanded(_ folder: URL, _ expanded: Bool) {
         folderExpansion[folder.path] = expanded
         saveSidebar()
+    }
+
+    func sidebarBranch(to file: URL) -> [URL]? {
+        projects.lazy.compactMap { $0.root.fileBranch(to: file) }.first
+    }
+
+    func revealTabInSidebar(_ tab: DocumentTab) {
+        guard let file = tab.file, let branch = sidebarBranch(to: file), let row = branch.last else { return }
+        for folder in branch.dropLast() { folderExpansion[folder.path] = true }
+        saveSidebar()
+        activate(tab.id)
+        selected = row
+        sidebarReveal = row
     }
 
     func archiveFolder(_ folder: URL) {

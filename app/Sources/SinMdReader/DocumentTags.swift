@@ -14,6 +14,7 @@ struct DocumentTag: Identifiable, Codable {
 
 struct DocumentTagTarget: Identifiable {
     let url: URL
+    var isFolder = false
     var id: URL { url }
 }
 
@@ -42,8 +43,8 @@ struct DocumentTags: Codable {
         assignments[Self.path(for: url)] ?? []
     }
 
-    private func ancestorFolders(of url: URL) -> [URL] {
-        var path = Self.path(for: url)
+    private func ancestorFolders(of path: String) -> [URL] {
+        var path = path
         var folders: [URL] = []
         while !path.isEmpty && path != "/" {
             path = (path as NSString).deletingLastPathComponent
@@ -54,8 +55,9 @@ struct DocumentTags: Codable {
 
     func matches(at url: URL) -> [DocumentTagMatch] {
         guard !assignments.isEmpty else { return [] }
-        let direct = directIDs(at: url)
-        let folders = ancestorFolders(of: url).filter { assignments[$0.path] != nil }
+        let path = Self.path(for: url)
+        let direct = assignments[path] ?? []
+        let folders = ancestorFolders(of: path).filter { assignments[$0.path] != nil }
         return definitions.compactMap { tag in
             let sources = folders.filter { assignments[$0.path]?.contains(tag.id) == true }
             guard direct.contains(tag.id) || !sources.isEmpty else { return nil }
@@ -65,7 +67,7 @@ struct DocumentTags: Codable {
 
     func filteredTree(_ root: FileNode, query: String, ids: Set<UUID>) -> FileNode? {
         guard !ids.isEmpty else { return root.matchingFileNames(query) }
-        let inherited = ancestorFolders(of: root.id).contains {
+        let inherited = ancestorFolders(of: Self.path(for: root.id)).contains {
             assignments[$0.path]?.isDisjoint(with: ids) == false
         }
         return root.matchingFileNames(query, accepts: { !directIDs(at: $0).isDisjoint(with: ids) },
