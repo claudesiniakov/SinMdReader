@@ -543,8 +543,8 @@ final class AppState: ObservableObject {
         if appearanceObservation == nil {
             appearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor in
-                    guard let self, theme == .system, let app = NSApp else { return }
-                    syncDark(with: app.effectiveAppearance)
+                    guard let self, self.theme == .system, let app = NSApp else { return }
+                    self.syncDark(with: app.effectiveAppearance)
                 }
             }
         }

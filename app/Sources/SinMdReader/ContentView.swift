@@ -195,7 +195,6 @@ struct Sidebar: View {
                     else { noteRows }
                 }
                 .listStyle(.sidebar)
-                .listRowSpacing(0)
                 .font(textSize.font)
                 .transformEnvironment(\.defaultMinListRowHeight) { height in
                     if textSize == .large { height = max(height, 28) }
