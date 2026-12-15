@@ -1,0 +1,74 @@
+name: Recover Release Draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Annotated release tag
+        required: true
+        type: string
+      build_run:
+        description: Tag CI run ID with a successful macOS build
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-draft-${{ inputs.tag }}
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      BUILD_RUN: ${{ inputs.build_run }}
+    steps:
+      - name: Verify the upstream macOS build
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          tag_object=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')
+          test -n "$tag_object"
+          gh api "repos/$GH_REPO/git/tags/$tag_object" > "$RUNNER_TEMP/tag.json"
+          commit=$(jq -er '.object | select(.type == "commit") | .sha' "$RUNNER_TEMP/tag.json")
+          gh api "repos/$GH_REPO/compare/main...$commit" | jq -e '.status == "identical" or .status == "behind"'
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" | jq -e --arg tag "$TAG" --arg commit "$commit" '
+            .path == ".github/workflows/ci.yml" and .event == "push" and .status == "completed"
+            and .head_branch == $tag and .head_sha == $commit'
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" | jq -e '
+            any(.jobs[]; .name == "build" and .conclusion == "success")'
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: SinMdReader-app
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+          path: artifact
+
+      - name: Verify the version and create an unsigned draft
+        run: |
+          set -euo pipefail
+          (cd artifact && sha256sum -c SinMdReader.zip.sha256)
+          python3 - "${TAG#v}" <<'PY'
+          import plistlib
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile('artifact/SinMdReader.zip') as archive:
+              info = plistlib.loads(archive.read('SinMdReader.app/Contents/Info.plist'))
+          actual = info['CFBundleShortVersionString']
+          if actual != sys.argv[1]:
+              raise SystemExit(f'Expected version {sys.argv[1]}, got {actual}')
+          PY
+          jq -r '.message' "$RUNNER_TEMP/tag.json" \
+            | sed -e '/-----BEGIN PGP/,$d' -e '/-----BEGIN SSH SIGNATURE/,$d' > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" artifact/SinMdReader.zip artifact/SinMdReader.zip.sha256 \
+            --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
