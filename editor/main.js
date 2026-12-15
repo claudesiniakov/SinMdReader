@@ -17,8 +17,10 @@ import { EditorState, EditorSelection, Compartment, Prec } from '@codemirror/sta
 import { keymap } from '@codemirror/view';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
 import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { tags } from '@lezer/highlight';
 import { createDocumentFind, documentFindMarks } from './find.js';
 import { createDocumentWidthControls } from './document-width.js';
 
@@ -82,7 +84,7 @@ const DiagramCodeBlock = CodeBlockLowlight.extend({
   },
 });
 
-const state = { markdown: '', documentID: null, autosave: false, plainText: false, mode: 'wysiwyg', theme: 'light' };
+const state = { markdown: '', documentID: null, autosave: false, plainText: false, mode: 'wysiwyg', theme: 'light', style: 'white' };
 let loading = false;
 let syncTimer = 0;
 
@@ -129,6 +131,43 @@ function syncFromWysiwyg() {
 // ---------- Markdown source ----------
 
 const cmTheme = new Compartment();
+const paletteHighlighting = syntaxHighlighting(HighlightStyle.define([
+  { tag: tags.heading, color: 'var(--accent)', fontWeight: 'bold' },
+  { tag: tags.keyword, color: 'var(--hl-keyword)' },
+  { tag: tags.string, color: 'var(--hl-string)' },
+  { tag: [tags.number, tags.bool], color: 'var(--hl-number)' },
+  { tag: tags.comment, color: 'var(--hl-comment)', fontStyle: 'italic' },
+  { tag: tags.function(tags.variableName), color: 'var(--hl-title)' },
+  { tag: tags.attributeName, color: 'var(--hl-attr)' },
+  { tag: [tags.typeName, tags.className], color: 'var(--hl-type, var(--hl-built))' },
+  { tag: [tags.link, tags.url], color: 'var(--editor-link, var(--hl-built))' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+]));
+
+function paletteSourceTheme(dark) {
+  return [
+    EditorView.theme({
+      '.cm-content': { caretColor: 'var(--accent)' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
+      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+        background: 'var(--editor-selection, var(--border))',
+      },
+    }, { dark }),
+    paletteHighlighting,
+  ];
+}
+
+const lightSourcePalette = paletteSourceTheme(false);
+const darkSourcePalette = paletteSourceTheme(true);
+
+function sourceTheme(theme, style) {
+  if (style === 'github-light') return lightSourcePalette;
+  if (style === 'dracula' || style === 'bluloco-dark') return darkSourcePalette;
+  return theme === 'dark' ? oneDark : undefined;
+}
+
 function sourceState(text = '', plainText = false) {
   return EditorState.create({
     doc: text,
@@ -137,7 +176,7 @@ function sourceState(text = '', plainText = false) {
       Prec.highest(keymap.of([{ key: 'Mod-f', run: () => true }])),
       documentFindMarks,
       ...(plainText ? [] : [EditorView.lineWrapping, cmMarkdown({ base: markdownLanguage, codeLanguages: languages })]),
-      cmTheme.of(state.theme === 'dark' ? oneDark : []),
+      cmTheme.of(sourceTheme(state.theme, state.style) ?? []),
       EditorView.updateListener.of((u) => {
         if (!u.docChanged || loading) return;
         setMarkdown(u.state.doc.toString());
@@ -578,10 +617,16 @@ window.sinmd = {
     syncFromWysiwyg();
   },
 
-  setTheme(theme) {
+  setTheme(theme, style) {
+    const previousSourceTheme = sourceTheme(state.theme, state.style);
+    const nextSourceTheme = sourceTheme(theme, style);
     state.theme = theme;
+    state.style = style;
     document.documentElement.dataset.theme = theme;
-    cm.dispatch({ effects: cmTheme.reconfigure(theme === 'dark' ? oneDark : []) });
+    document.documentElement.dataset.style = style;
+    if (previousSourceTheme !== nextSourceTheme) {
+      cm.dispatch({ effects: cmTheme.reconfigure(nextSourceTheme ?? []) });
+    }
   },
 };
 

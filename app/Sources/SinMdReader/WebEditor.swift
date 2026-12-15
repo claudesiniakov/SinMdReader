@@ -36,7 +36,7 @@ protocol DocumentEditor: AnyObject {
     func goto(heading index: Int)
     func goto(fragment: String, documentID: UUID)
     func insertDiagram(_ code: String, syntax: String, documentID: UUID)
-    func setTheme(dark: Bool)
+    func setTheme(_ style: AppearanceStyle)
     func setDocumentFontSize(_ size: Int)
 }
 
@@ -114,9 +114,9 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
     func insertDiagram(_ code: String, syntax: String, documentID: UUID) {
         call("sinmd.insertDiagram(\(jsString(code)), \(jsString(syntax)), \(jsString(documentID.uuidString)))")
     }
-    func setTheme(dark: Bool) {
-        if logging { NSLog("bridge: theme %@", dark ? "dark" : "light") }
-        call("sinmd.setTheme(\(jsString(dark ? "dark" : "light")))")
+    func setTheme(_ style: AppearanceStyle) {
+        if logging { NSLog("bridge: style %@", style.rawValue) }
+        call("sinmd.setTheme(\(jsString(style.isDark ? "dark" : "light")), \(jsString(style.rawValue)))")
     }
 
     func setDocumentFontSize(_ size: Int) {

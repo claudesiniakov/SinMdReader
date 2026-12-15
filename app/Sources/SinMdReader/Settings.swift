@@ -1,7 +1,40 @@
 import SwiftUI
 
 enum SettingsTab: Hashable {
-    case general, shortcuts
+    case general, styles, shortcuts
+}
+
+extension AppearanceStyle {
+    var preview: (background: Color, text: Color, accent: Color) {
+        switch self {
+        case .white: (Self.color(0xffffff), Self.color(0x1f2328), Self.color(0x3b6cf6))
+        case .paper: (Self.color(0xfaf4e7), Self.color(0x352b20), Self.color(0x8e3f20))
+        case .githubLight: (Self.color(0xffffff), Self.color(0x1f2328), Self.color(0x0969da))
+        case .graphite: (Self.color(0x1e2026), Self.color(0xe6e8eb), Self.color(0x6d95ff))
+        case .night: (Self.color(0x101a2b), Self.color(0xe5eefc), Self.color(0x86c9ff))
+        case .fallout: (Self.color(0x09130b), Self.color(0xbbf5bd), Self.color(0x69f58a))
+        case .dracula: (Self.color(0x282a36), Self.color(0xf8f8f2), Self.color(0xbd93f9))
+        case .blulocoDark: (Self.color(0x282c34), Self.color(0xabb2bf), Self.color(0x10b1fe))
+        }
+    }
+
+    var panelColor: Color? {
+        switch self {
+        case .white, .graphite: nil
+        case .paper: Self.color(0xefe7d5)
+        case .githubLight: Self.color(0xf6f8fa)
+        case .night: Self.color(0x17243b)
+        case .fallout: Self.color(0x142718)
+        case .dracula: Self.color(0x21222c)
+        case .blulocoDark: Self.color(0x2d333d)
+        }
+    }
+
+    private static func color(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 255) / 255,
+              green: Double((hex >> 8) & 255) / 255,
+              blue: Double(hex & 255) / 255)
+    }
 }
 
 enum SidebarTextSize: String, CaseIterable {
@@ -39,7 +72,6 @@ enum SidebarDensity: String, CaseIterable {
     }
 
     var indent: CGFloat { self == .compact ? 13 : 16 }
-    var iconFont: Font? { self == .compact ? .system(size: 12) : nil }
 }
 
 /// Окно «Настройки» (⌘, или кнопка внизу правой панели): то же, что в меню, в одном месте.
@@ -54,6 +86,9 @@ struct SettingsView: View {
             generalSettings
                 .tabItem { Label("Основные", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
+            stylesSettings
+                .tabItem { Label("Стили", systemImage: "paintpalette") }
+                .tag(SettingsTab.styles)
             ShortcutSettingsView(state: state)
                 .tabItem { Label("Горячие клавиши", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
@@ -62,13 +97,69 @@ struct SettingsView: View {
         .navigationTitle("Настройки")
     }
 
-    private var generalSettings: some View {
+    private var stylesSettings: some View {
         Form {
-            Section("Оформление") {
+            Section {
                 Picker("Тема", selection: $state.theme) {
                     ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+            } header: {
+                Text("Режим оформления")
+            } footer: {
+                Text("Для светлой и тёмной темы можно выбрать свой стиль.")
+            }
+            Section("Светлое оформление") {
+                styleChoices(AppearanceStyle.lightStyles, selection: $state.lightStyle)
+            }
+            Section("Тёмное оформление") {
+                styleChoices(AppearanceStyle.darkStyles, selection: $state.darkStyle)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func styleChoices(_ styles: [AppearanceStyle], selection: Binding<AppearanceStyle>) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+            ForEach(styles) { style in
+                let palette = style.preview
+                let selected = selection.wrappedValue == style
+                Button { selection.wrappedValue = style } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Aa").font(.title2.weight(.semibold)).foregroundStyle(palette.text)
+                            Capsule().fill(palette.accent).frame(width: 28, height: 3)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        .background(palette.background, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.3),
+                                              lineWidth: selected ? 2 : 1)
+                        }
+
+                        HStack {
+                            Text(style.title)
+                            Spacer(minLength: 0)
+                            if selected {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .font(.callout)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(style.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private var generalSettings: some View {
+        Form {
+            Section("Оформление") {
                 Stepper(value: Binding(get: { state.documentFontSize }, set: { state.setDocumentFontSize($0) }),
                         in: AppState.documentFontSizes) {
                     LabeledContent("Размер шрифта документа", value: "\(state.documentFontSize)")

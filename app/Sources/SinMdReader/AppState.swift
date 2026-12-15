@@ -25,6 +25,39 @@ enum ThemeChoice: String, CaseIterable, Identifiable {
     }
 }
 
+enum AppearanceStyle: String, Identifiable {
+    case white, paper, graphite, night, fallout, dracula
+    case githubLight = "github-light"
+    case blulocoDark = "bluloco-dark"
+
+    static let lightStyles: [Self] = [.white, .paper, .githubLight]
+    static let darkStyles: [Self] = [.graphite, .night, .fallout, .dracula, .blulocoDark]
+    static let lightKey = "lightAppearanceStyle"
+    static let darkKey = "darkAppearanceStyle"
+
+    var id: String { rawValue }
+    var isDark: Bool { Self.darkStyles.contains(self) }
+
+    var title: String {
+        switch self {
+        case .white: "Mac Light"
+        case .paper: "Бумага"
+        case .githubLight: "GitHub Light"
+        case .graphite: "Mac Dark"
+        case .night: "Ночь"
+        case .fallout: "Fallout"
+        case .dracula: "Dracula"
+        case .blulocoDark: "Bluloco Dark"
+        }
+    }
+
+    static func saved(forKey key: String, default defaultStyle: Self) -> Self {
+        guard let value = UserDefaults.standard.string(forKey: key), let style = Self(rawValue: value),
+              style.isDark == defaultStyle.isDark else { return defaultStyle }
+        return style
+    }
+}
+
 /// Правая панель: инструменты и содержание целиком, только иконки или ничего.
 enum PanelState: String, CaseIterable, Identifiable {
     case open, compact, closed
@@ -104,6 +137,11 @@ struct DocumentTab: Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
+    enum SidebarReveal: Equatable {
+        case file(URL)
+        case note(URL)
+    }
+
     static let shared = AppState()
     private static let demoDismissedKey = "demoDocumentDismissed"
     private static let fontSizeKey = "documentFontSize"
@@ -123,7 +161,7 @@ final class AppState: ObservableObject {
     @Published private(set) var documentTags = DocumentTags()
     @Published var tagTarget: DocumentTagTarget?
     @Published var selected: URL?
-    @Published var sidebarReveal: URL?
+    @Published var sidebarReveal: SidebarReveal?
     @Published var tabs: [DocumentTab] = []
     @Published var activeTabID: DocumentTab.ID? {
         didSet { if activeTabID != oldValue && hoveredLinkAddress != nil { hoveredLinkAddress = nil } }
@@ -179,6 +217,19 @@ final class AppState: ObservableObject {
             applyTheme()
         }
     }
+    @Published var lightStyle = AppearanceStyle.saved(forKey: AppearanceStyle.lightKey, default: .white) {
+        didSet {
+            UserDefaults.standard.set(lightStyle.rawValue, forKey: AppearanceStyle.lightKey)
+            syncStyle()
+        }
+    }
+    @Published var darkStyle = AppearanceStyle.saved(forKey: AppearanceStyle.darkKey, default: .graphite) {
+        didSet {
+            UserDefaults.standard.set(darkStyle.rawValue, forKey: AppearanceStyle.darkKey)
+            syncStyle()
+        }
+    }
+    var appearanceStyle: AppearanceStyle { dark ? darkStyle : lightStyle }
     private var appearanceObservation: NSKeyValueObservation?
     @Published var message: String?
 
@@ -552,13 +603,18 @@ final class AppState: ObservableObject {
 
     private func syncDark(with appearance: NSAppearance) {
         let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        if isDark != dark || !themeSent {
-            dark = isDark
-            themeSent = true
-            editor.setTheme(dark: isDark)
-        }
+        if isDark != dark { dark = isDark }
+        syncStyle()
     }
-    private var themeSent = false
+
+    private var sentStyle: AppearanceStyle?
+
+    private func syncStyle() {
+        let style = appearanceStyle
+        guard style != sentStyle else { return }
+        sentStyle = style
+        editor.setTheme(style)
+    }
 
     // MARK: Files
 
@@ -574,8 +630,10 @@ final class AppState: ObservableObject {
         do {
             let note = try notesStore.create(in: folder)
             showNoteFolder(note.id.deletingLastPathComponent())
-            open(note.id)
-            if activeTab?.file == note.id { setMode(mode == .read ? .wysiwyg : mode) }
+            if open(note.id) != nil {
+                setMode(mode == .read ? .wysiwyg : mode)
+                sidebarReveal = .note(note.id)
+            }
         } catch {
             message = "Не удалось создать заметку: \(error.localizedDescription)"
         }
@@ -609,11 +667,15 @@ final class AppState: ObservableObject {
         relocateNoteItems(from: folder, tagSource: tagSource, to: destination, isFolder: true)
     }
 
-    func moveNote(_ note: Note, to folder: URL) {
+    @discardableResult
+    func moveNote(_ note: Note, to folder: URL) -> Bool {
+        guard note.id.deletingLastPathComponent().path != folder.path else { return false }
         do {
             try moveNote(note, into: folder)
+            return true
         } catch {
             message = "Не удалось переместить заметку: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -756,7 +818,7 @@ final class AppState: ObservableObject {
         saveSidebar()
         activate(tab.id)
         selected = row
-        sidebarReveal = row
+        sidebarReveal = .file(row)
     }
 
     func archiveFolder(_ folder: URL) {

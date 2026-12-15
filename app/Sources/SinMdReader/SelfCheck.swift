@@ -123,7 +123,35 @@ extension AppState {
         }
         expect(dark == systemDark && windowDark() == dark && page == systemName && keptPreview,
                "кнопка темы: окно и документ совпадают, просмотр сохраняет элементы")
+
+        let startLightStyle = lightStyle
+        let startDarkStyle = darkStyle
+        for (style, background) in [(AppearanceStyle.white, "#ffffff"), (.paper, "#faf4e7"),
+                                    (.githubLight, "#ffffff"),
+                                    (.graphite, "#1e2026"), (.night, "#101a2b"), (.fallout, "#09130b"),
+                                    (.dracula, "#282a36"), (.blulocoDark, "#282c34")] {
+            theme = style.isDark ? .dark : .light
+            if style.isDark { darkStyle = style } else { lightStyle = style }
+            await pause(0.2)
+            let applied: String? = await withCheckedContinuation { continuation in
+                editor.webView.evaluateJavaScript("""
+                    (() => {
+                      const root = document.documentElement;
+                      return [root.dataset.style, getComputedStyle(root).getPropertyValue('--bg').trim(),
+                              document.querySelector('#preview h1')?.dataset.themeProbe].join('|');
+                    })()
+                    """) { value, _ in
+                    continuation.resume(returning: value as? String)
+                }
+            }
+            expect(applied == "\(style.rawValue)|\(background)|kept" && windowDark() == style.isDark,
+                   "стили: «\(style.title)» меняет палитру и сохраняет разметку просмотра")
+        }
         theme = .system
+        expect(appearanceStyle == (systemDark ? .blulocoDark : .githubLight),
+               "стили: системное оформление выбирает сохранённый светлый или тёмный стиль")
+        lightStyle = startLightStyle
+        darkStyle = startDarkStyle
 
         expect(toc.count == 6, "демо-документ: 6 заголовков (получено \(toc.count))")
         expect(!isDirty, "демо-документ не помечен изменённым")
@@ -582,9 +610,11 @@ extension AppState {
             expect(notesStore.contains(nestedNote.id) && nestedNote.id.deletingLastPathComponent().path == nested.path,
                    "заметки: новую заметку можно создать сразу в подпапке")
             let beforeMove = activeTabID
-            try moveNote(Note(id: renamedFile), into: nested)
-            guard let moved = currentFile else {
-                expect(false, "заметки: у перемещённой заметки есть путь")
+            let renamedNote = Note(id: renamedFile)
+            expect(!moveNote(renamedNote, to: renamedFile.deletingLastPathComponent()) && currentFile == renamedFile,
+                   "заметки: перенос в текущую папку не меняет путь")
+            guard moveNote(renamedNote, to: nested), let moved = currentFile else {
+                expect(false, "заметки: перенос в подпапку завершился ошибкой")
                 return
             }
             expect(activeTabID == beforeMove && notesStore.contains(moved) &&
