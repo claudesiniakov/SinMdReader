@@ -13,7 +13,7 @@ import hljs from 'highlight.js';
 import MarkdownIt from 'markdown-it';
 
 import { EditorView, basicSetup } from 'codemirror';
-import { EditorState, EditorSelection, Compartment, Prec } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, Prec, Transaction } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { undo as cmUndo, redo as cmRedo } from '@codemirror/commands';
 import { markdown as cmMarkdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -456,6 +456,17 @@ window.sinmd = {
     if (state.plainText) return;
     clearLinkHover();
     if (syncTimer) syncFromWysiwyg();
+    if (mode === 'source' && state.mode !== 'source' && cm.state.doc.toString() !== state.markdown) {
+      loading = true;
+      try {
+        cm.dispatch({
+          changes: { from: 0, to: cm.state.doc.length, insert: state.markdown },
+          annotations: Transaction.addToHistory.of(false),
+        });
+      } finally {
+        loading = false;
+      }
+    }
     if (state.mode === 'source' && mode !== 'source') {
       loading = true;
       editor.commands.setContent(state.markdown);

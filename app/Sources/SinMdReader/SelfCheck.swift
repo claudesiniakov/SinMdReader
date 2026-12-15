@@ -235,6 +235,12 @@ extension AppState {
         // Markdown mode and a toolbar command there.
         setMode(.source)
         await pause(0.8)
+        let sourceShowsEdit: Bool = await withCheckedContinuation { continuation in
+            editor.webView.evaluateJavaScript("document.querySelector('#source .cm-content').textContent.includes('Добавленный абзац.')") { value, _ in
+                continuation.resume(returning: value as? Bool ?? false)
+            }
+        }
+        expect(sourceShowsEdit, "режим Markdown показывает изменения из визуального редактора")
         expect(toc.count == 2, "в режиме Markdown содержание построено")
         run("h2")
         await pause(0.8)
