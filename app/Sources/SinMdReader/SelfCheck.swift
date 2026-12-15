@@ -638,7 +638,11 @@ extension AppState {
             expect(notesTree?.matchingFileNames("переименованная")?.fileBranch(to: moved) != nil &&
                    notesTree?.matchingFileNames("переименованная")?.fileBranch(to: nestedNote.id) == nil,
                    "заметки: поиск сохраняет ветку найденной заметки")
-            let childFiles = notesTree?.folders.first { $0.id.path == nested.path }?.children?.map(\.id) ?? []
+            func siblings(of file: URL) -> [URL] {
+                guard let tree = notesTree, let parent = tree.fileBranch(to: file)?.dropLast().last else { return [] }
+                return tree.folders.first { $0.id == parent }?.children?.filter { !$0.isDirectory }.map(\.id) ?? []
+            }
+            let childFiles = siblings(of: moved)
             guard childFiles.count == 2, let first = childFiles.first, let last = childFiles.last else {
                 expect(false, "заметки: в подпапке есть обе заметки для сортировки (\(childFiles.map(\.lastPathComponent)))")
                 return
@@ -647,7 +651,7 @@ extension AppState {
             expect(placeNote(last, nextTo: first, after: false),
                    "заметки: файл можно поставить перед соседней заметкой (\(expectedOrder))")
             refreshNotes()
-            expect(notesTree?.folders.first { $0.id.path == nested.path }?.children?.map(\.id.lastPathComponent) == expectedOrder,
+            expect(siblings(of: moved).map(\.lastPathComponent) == expectedOrder,
                    "заметки: ручной порядок сохраняется после повторного чтения дерева")
             try renameNotesFolder(folder, to: "Проекты")
             guard let relocated = currentFile else {
@@ -660,8 +664,7 @@ extension AppState {
                    documentTags.directIDs(at: relocated) == [noteTag.id] &&
                    notesTree?.fileBranch(to: second.id) != nil,
                    "заметки: переименование папки переносит ветку и сохраняет заметки в корне")
-            let renamedFolder = relocated.deletingLastPathComponent()
-            expect(notesTree?.folders.first { $0.id.path == renamedFolder.path }?.children?.map(\.id.lastPathComponent) == expectedOrder,
+            expect(siblings(of: relocated).map(\.lastPathComponent) == expectedOrder,
                    "заметки: ручной порядок сохраняется при переименовании папки")
             editor.webView.evaluateJavaScript("sinmd.insert('Правка после перемещения')", completionHandler: nil)
             await pause(0.5)
