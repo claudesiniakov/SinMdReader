@@ -126,10 +126,10 @@ extension AppState {
 
         let startLightStyle = lightStyle
         let startDarkStyle = darkStyle
-        for (style, background) in [(AppearanceStyle.white, "#ffffff"), (.paper, "#faf4e7"),
-                                    (.githubLight, "#ffffff"),
-                                    (.graphite, "#1e2026"), (.night, "#101a2b"), (.fallout, "#09130b"),
-                                    (.dracula, "#282a36"), (.blulocoDark, "#282c34")] {
+        for (style, background) in [(AppearanceStyle.white, "rgb(255, 255, 255)"), (.paper, "rgb(250, 244, 231)"),
+                                    (.githubLight, "rgb(255, 255, 255)"), (.graphite, "rgb(30, 32, 38)"),
+                                    (.night, "rgb(16, 26, 43)"), (.fallout, "rgb(9, 19, 11)"),
+                                    (.dracula, "rgb(40, 42, 54)"), (.blulocoDark, "rgb(40, 44, 52)")] {
             theme = style.isDark ? .dark : .light
             if style.isDark { darkStyle = style } else { lightStyle = style }
             await pause(0.2)
@@ -137,7 +137,7 @@ extension AppState {
                 editor.webView.evaluateJavaScript("""
                     (() => {
                       const root = document.documentElement;
-                      return [root.dataset.style, getComputedStyle(root).getPropertyValue('--bg').trim(),
+                      return [root.dataset.style, getComputedStyle(document.body).backgroundColor,
                               document.querySelector('#preview h1')?.dataset.themeProbe].join('|');
                     })()
                     """) { value, _ in
@@ -145,7 +145,7 @@ extension AppState {
                 }
             }
             expect(applied == "\(style.rawValue)|\(background)|kept" && windowDark() == style.isDark,
-                   "стили: «\(style.title)» меняет палитру и сохраняет разметку просмотра")
+                   "стили: «\(style.title)» меняет палитру и сохраняет разметку просмотра (\(applied ?? "нет результата"))")
         }
         theme = .system
         expect(appearanceStyle == (systemDark ? .blulocoDark : .githubLight),
