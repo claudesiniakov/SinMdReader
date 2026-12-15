@@ -57,10 +57,10 @@ enum ReleaseFeedError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidResponse: return "Сервер обновлений вернул неожиданный ответ"
-        case .noArchive: return "В релизе нет архива \(ReleaseFeed.archiveName)"
-        case let .badVersion(tag): return "Не удалось разобрать номер версии «\(tag)»"
-        case .rateLimited: return "GitHub ограничил частоту запросов — попробуйте через несколько минут"
+        case .invalidResponse: return L10n.text("Сервер обновлений вернул неожиданный ответ")
+        case .noArchive: return L10n.text("В релизе нет архива \(ReleaseFeed.archiveName)")
+        case let .badVersion(tag): return L10n.text("Не удалось разобрать номер версии «\(tag)»")
+        case .rateLimited: return L10n.text("GitHub ограничил частоту запросов — попробуйте через несколько минут")
         }
     }
 }

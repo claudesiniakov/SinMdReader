@@ -61,6 +61,7 @@ struct SinMdReaderApp: App {
         // из Finder открывал бы новое окно с тем же веб-редактором.
         Window("SinMdReader", id: "main") {
             ContentView()
+                .environment(\.locale, L10n.locale)
                 .environmentObject(state)
                 .environmentObject(updater)
                 .frame(minWidth: 860, minHeight: 540)
@@ -72,10 +73,12 @@ struct SinMdReaderApp: App {
 
         Settings {
             SettingsView(state: state, updater: updater)
+                .environment(\.locale, L10n.locale)
         }
 
-        Window("Справка о SinMdReader", id: HelpView.windowID) {
+        Window(L10n.text("Справка о SinMdReader"), id: HelpView.windowID) {
             HelpView(state: state)
+                .environment(\.locale, L10n.locale)
         }
         .defaultSize(width: 620, height: 600)
     }
@@ -89,9 +92,9 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("Проверить обновления…") { updater.checkFromMenu() }
+            Button(L10n.text("Проверить обновления…")) { updater.checkFromMenu() }
                 .disabled(updater.isBusy)
-            Toggle("Проверять обновления автоматически", isOn: $updater.autoCheck)
+            Toggle(L10n.text("Проверять обновления автоматически"), isOn: $updater.autoCheck)
         }
         CommandGroup(replacing: .newItem) {
             Button(ShortcutAction.newTab.title) { state.newTab() }
@@ -111,7 +114,7 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .saveItem) {
             if isHelpWindow == true {
-                Button("Закрыть справку") { NSApp.keyWindow?.performClose(nil) }
+                Button(L10n.text("Закрыть справку")) { NSApp.keyWindow?.performClose(nil) }
                     .keyboardShortcut("w")
             } else {
                 Button(ShortcutAction.closeTab.title) { state.closeActiveTab() }
@@ -137,10 +140,10 @@ struct AppCommands: Commands {
                 .disabled(!state.canUseDocument)
         }
         CommandGroup(replacing: .help) {
-            Button("Справка о SinMdReader") { openWindow(id: HelpView.windowID) }
-            Button("Горячие клавиши") { state.showShortcutSettings() }
+            Button(L10n.text("Справка о SinMdReader")) { openWindow(id: HelpView.windowID) }
+            Button(L10n.text("Горячие клавиши")) { state.showShortcutSettings() }
         }
-        CommandMenu("Режим") {
+        CommandMenu(L10n.text("Режим")) {
             ForEach(EditorMode.allCases) { mode in
                 Button(mode.title) { state.setMode(mode) }
                     .keyboardShortcut(state.shortcutBinding(for: mode.shortcutAction).keyboardShortcut)
@@ -157,10 +160,10 @@ struct AppCommands: Commands {
                 .keyboardShortcut(state.shortcutBinding(for: .resetFont).keyboardShortcut)
                 .disabled(state.documentFontSize == AppState.defaultDocumentFontSize)
             Divider()
-            Picker("Тема", selection: $state.theme) {
+            Picker(L10n.text("Тема"), selection: $state.theme) {
                 ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
             }
-            Picker("Правая панель", selection: $state.panel) {
+            Picker(L10n.text("Правая панель"), selection: $state.panel) {
                 ForEach(PanelState.allCases) { Text($0.title).tag($0) }
             }
             Button(ShortcutAction.toggleInspector.title) { state.panel = state.panel.next }

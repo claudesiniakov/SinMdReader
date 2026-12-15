@@ -8,8 +8,8 @@ enum EditorMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .read: return "Чтение"
-        case .wysiwyg: return "Редактор"
+        case .read: return L10n.text("Чтение")
+        case .wysiwyg: return L10n.text("Редактор")
         case .source: return "Markdown"
         }
     }
@@ -68,7 +68,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "diagrams")
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         webView.allowsMagnification = true
-        if let url = URL(string: "sinmd://app/index.html") {
+        if let url = URL(string: "sinmd://app/index.html?lang=\(L10n.language.rawValue)") {
             webView.load(URLRequest(url: url))
         }
     }
@@ -219,7 +219,7 @@ final class WebEditor: NSObject, DocumentEditor, WKScriptMessageHandler, WKScrip
         replyHandler: @escaping (Any?, String?) -> Void
     ) {
         guard let body = message.body as? [String: Any], let code = body["code"] as? String else {
-            replyHandler(["error": "пустая диаграмма"], nil)
+            replyHandler(["error": L10n.text("пустая диаграмма")], nil)
             return
         }
         let syntax = body["syntax"] as? String

@@ -3,14 +3,14 @@ import SwiftUI
 private extension DocumentTagColor {
     var title: String {
         switch self {
-        case .red: "Красный"
-        case .orange: "Оранжевый"
-        case .yellow: "Жёлтый"
-        case .green: "Зелёный"
-        case .teal: "Бирюзовый"
-        case .blue: "Синий"
-        case .purple: "Фиолетовый"
-        case .gray: "Серый"
+        case .red: L10n.text("Красный")
+        case .orange: L10n.text("Оранжевый")
+        case .yellow: L10n.text("Жёлтый")
+        case .green: L10n.text("Зелёный")
+        case .teal: L10n.text("Бирюзовый")
+        case .blue: L10n.text("Синий")
+        case .purple: L10n.text("Фиолетовый")
+        case .gray: L10n.text("Серый")
         }
     }
 
@@ -97,8 +97,8 @@ struct SidebarTagFilter<Search: View>: View {
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Снять фильтр «\(tag.name)»")
-                            .help("Снять фильтр «\(tag.name)»")
+                            .accessibilityLabel(L10n.text("Снять фильтр «\(tag.name)»"))
+                            .help(L10n.text("Снять фильтр «\(tag.name)»"))
                         }
                     }
                 }
@@ -114,7 +114,7 @@ struct SidebarTagFilter<Search: View>: View {
 
     private var filterButton: some View {
         Button { showFilters.toggle() } label: {
-            Label("Фильтр по тегам", systemImage: selected.isEmpty ? "tag" : "tag.fill")
+            Label(L10n.text("Фильтр по тегам"), systemImage: selected.isEmpty ? "tag" : "tag.fill")
                 .labelStyle(.iconOnly)
                 .foregroundStyle(selected.isEmpty ? Color.secondary : Color.accentColor)
                 .frame(minWidth: 28)
@@ -123,12 +123,12 @@ struct SidebarTagFilter<Search: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityValue(selected.isEmpty ? "Теги не выбраны" : "Выбрано тегов: \(selected.count)")
-        .hoverHint("Фильтр по тегам")
+        .accessibilityValue(selected.isEmpty ? L10n.text("Теги не выбраны") : L10n.text("Выбрано тегов: \(selected.count)"))
+        .hoverHint(L10n.text("Фильтр по тегам"))
         .popover(isPresented: $showFilters, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 if tags.isEmpty {
-                    Text("Добавьте тег через контекстное меню.")
+                    Text(L10n.text("Добавьте тег через контекстное меню."))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -147,7 +147,7 @@ struct SidebarTagFilter<Search: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 240)
-                    Button("Сбросить фильтр") { selected.removeAll() }
+                    Button(L10n.text("Сбросить фильтр")) { selected.removeAll() }
                         .disabled(selected.isEmpty)
                 }
             }
@@ -165,7 +165,7 @@ struct SidebarTagMarkers: View {
             let sorted = matches.filter(\.isDirect) + matches.filter { !$0.isDirect }
             let summary = sorted.map { match in
                 let folders = match.folders.map(\.lastPathComponent).joined(separator: ", ")
-                return match.isDirect ? match.tag.name : "\(match.tag.name) — от папки \(folders)"
+                return match.isDirect ? match.tag.name : L10n.text("\(match.tag.name) — от папки \(folders)")
             }.joined(separator: "\n")
             HStack(spacing: 4) {
                 ForEach(sorted.prefix(2)) { match in
@@ -225,9 +225,9 @@ struct TabTagIndicator: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isNote ? "Теги заметки" : "Теги документа")
+            .accessibilityLabel(isNote ? L10n.text("Теги заметки") : L10n.text("Теги документа"))
             .accessibilityValue(matches.map(\.tag.name).joined(separator: ", "))
-            .hoverHint(isNote ? "Теги заметки" : "Теги документа")
+            .hoverHint(isNote ? L10n.text("Теги заметки") : L10n.text("Теги документа"))
             .popover(isPresented: $showTags, arrowEdge: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
@@ -235,10 +235,10 @@ struct TabTagIndicator: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 TagLabel(tag: match.tag)
                                 if match.isDirect {
-                                    Text(isNote ? "На заметке" : "На файле").font(.caption).foregroundStyle(.secondary)
+                                    Text(isNote ? L10n.text("На заметке") : L10n.text("На файле")).font(.caption).foregroundStyle(.secondary)
                                 }
                                 ForEach(match.folders, id: \.self) { folder in
-                                    Text("От папки «\(folder.lastPathComponent)»")
+                                    Text(L10n.text("От папки «\(folder.lastPathComponent)»"))
                                         .font(.caption).foregroundStyle(.secondary).help(folder.path)
                                 }
                             }
@@ -265,9 +265,9 @@ struct TagManager: View {
 
     private var title: String {
         switch target.kind {
-        case .file: "Теги файла «\(target.url.lastPathComponent)»"
-        case .folder: "Теги папки «\(target.url.lastPathComponent)»"
-        case .note: "Теги заметки «\(Note(id: target.url).title)»"
+        case .file: L10n.text("Теги файла «\(target.url.lastPathComponent)»")
+        case .folder: L10n.text("Теги папки «\(target.url.lastPathComponent)»")
+        case .note: L10n.text("Теги заметки «\(Note(id: target.url).title)»")
         }
     }
 
@@ -278,7 +278,7 @@ struct TagManager: View {
                 .lineLimit(1)
                 .help(target.url.path)
             if state.documentTags.definitions.isEmpty {
-                Text("Тегов пока нет").foregroundStyle(.secondary)
+                Text(L10n.text("Тегов пока нет")).foregroundStyle(.secondary)
             } else {
                 let assignedIDs = state.documentTags.directIDs(at: target.url)
                 ScrollView {
@@ -293,10 +293,10 @@ struct TagManager: View {
                                 .toggleStyle(.checkbox)
                                 Spacer()
                                 Button { draft = tag } label: {
-                                    Label("Изменить тег", systemImage: "pencil").labelStyle(.iconOnly)
+                                    Label(L10n.text("Изменить тег"), systemImage: "pencil").labelStyle(.iconOnly)
                                 }
                                 .buttonStyle(.borderless)
-                                .hoverHint("Изменить название или цвет")
+                                .hoverHint(L10n.text("Изменить название или цвет"))
                             }
                             .frame(height: 27)
                         }
@@ -310,25 +310,25 @@ struct TagManager: View {
                 editFields(for: draft)
             } else {
                 HStack {
-                    Button("Новый тег…") { draft = DocumentTag(name: "", color: .blue) }
+                    Button(L10n.text("Новый тег…")) { draft = DocumentTag(name: "", color: .blue) }
                     Spacer()
-                    Button("Готово") { dismiss() }
+                    Button(L10n.text("Готово")) { dismiss() }
                         .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(16)
         .frame(width: 420)
-        .alert("Удалить тег «\(removal?.name ?? "")»?",
+        .alert(L10n.text("Удалить тег «\(removal?.name ?? "")»?"),
                isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
                presenting: removal) { tag in
-            Button("Удалить тег", role: .destructive) {
+            Button(L10n.text("Удалить тег"), role: .destructive) {
                 state.updateDocumentTags { $0.remove(tag.id) }
                 draft = nil
             }
-            Button("Отмена", role: .cancel) {}
+            Button(L10n.text("Отмена"), role: .cancel) {}
         } message: { _ in
-            Text("Тег будет снят со всех файлов, папок и заметок.")
+            Text(L10n.text("Тег будет снят со всех файлов, папок и заметок."))
         }
     }
 
@@ -339,7 +339,7 @@ struct TagManager: View {
         let canSave = state.documentTags.allowsName(name, except: tag.id)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField("Название тега", text: Binding(get: { draft?.name ?? "" }, set: { draft?.name = $0 }))
+                TextField(L10n.text("Название тега"), text: Binding(get: { draft?.name ?? "" }, set: { draft?.name = $0 }))
                     .textFieldStyle(.roundedBorder)
                 Button { showPalette.toggle() } label: {
                     HStack(spacing: 6) {
@@ -348,7 +348,7 @@ struct TagManager: View {
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                 }
-                .accessibilityLabel("Цвет тега")
+                .accessibilityLabel(L10n.text("Цвет тега"))
                 .accessibilityValue(tag.color.title)
                 .popover(isPresented: $showPalette, arrowEdge: .bottom) {
                     VStack(spacing: 2) {
@@ -380,15 +380,15 @@ struct TagManager: View {
                 }
             }
             if !name.isEmpty && !canSave {
-                Text("Тег с таким названием уже есть.").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("Тег с таким названием уже есть.")).font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 if let existing {
-                    Button("Удалить тег…", role: .destructive) { removal = existing }
+                    Button(L10n.text("Удалить тег…"), role: .destructive) { removal = existing }
                 }
                 Spacer()
-                Button("Отмена") { draft = nil }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "Создать и назначить" : "Сохранить") {
+                Button(L10n.text("Отмена")) { draft = nil }.keyboardShortcut(.cancelAction)
+                Button(isNew ? L10n.text("Создать и назначить") : L10n.text("Сохранить")) {
                     var edited = tag
                     edited.name = name
                     state.updateDocumentTags {

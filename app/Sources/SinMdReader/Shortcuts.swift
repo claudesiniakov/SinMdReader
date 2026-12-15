@@ -10,24 +10,24 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .newTab: return "Новая вкладка"
-        case .newFile: return "Новый файл…"
-        case .openFolders: return "Добавить папки…"
-        case .save: return "Сохранить"
-        case .saveAs: return "Сохранить как…"
-        case .closeTab: return "Закрыть вкладку"
-        case .nextTab: return "Следующая вкладка"
-        case .previousTab: return "Предыдущая вкладка"
-        case .findDocument: return "Найти в документе…"
+        case .newTab: return L10n.text("Новая вкладка")
+        case .newFile: return L10n.text("Новый файл…")
+        case .openFolders: return L10n.text("Добавить папки…")
+        case .save: return L10n.text("Сохранить")
+        case .saveAs: return L10n.text("Сохранить как…")
+        case .closeTab: return L10n.text("Закрыть вкладку")
+        case .nextTab: return L10n.text("Следующая вкладка")
+        case .previousTab: return L10n.text("Предыдущая вкладка")
+        case .findDocument: return L10n.text("Найти в документе…")
         case .reading: return EditorMode.read.title
         case .visualEditor: return EditorMode.wysiwyg.title
         case .markdown: return EditorMode.source.title
-        case .toggleInspector: return "Переключить правую панель"
-        case .print: return "Печать…"
-        case .exportPDF: return "Экспорт PDF…"
-        case .increaseFont: return "Увеличить шрифт"
-        case .decreaseFont: return "Уменьшить шрифт"
-        case .resetFont: return "Стандартный размер шрифта"
+        case .toggleInspector: return L10n.text("Переключить правую панель")
+        case .print: return L10n.text("Печать…")
+        case .exportPDF: return L10n.text("Экспорт PDF…")
+        case .increaseFont: return L10n.text("Увеличить шрифт")
+        case .decreaseFont: return L10n.text("Уменьшить шрифт")
+        case .resetFont: return L10n.text("Стандартный размер шрифта")
         }
     }
 
@@ -105,7 +105,7 @@ struct ShortcutBinding: Codable, Equatable {
         switch key {
         case "\t": keyLabel = "⇥"
         case "\r": keyLabel = "↩"
-        case " ": keyLabel = "Пробел"
+        case " ": keyLabel = L10n.text("Пробел")
         default: keyLabel = key.uppercased()
         }
         return [flags.contains(.control) ? "⌃" : "",
@@ -151,14 +151,14 @@ struct ShortcutSettingsView: View {
                     LabeledContent(action.title) {
                         Button(state.shortcutBinding(for: action).label) { recordingAction = action }
                             .monospacedDigit()
-                            .accessibilityLabel("Изменить сочетание для команды «\(action.title)»")
+                            .accessibilityLabel(L10n.text("Изменить сочетание для команды «\(action.title)»"))
                             .accessibilityValue(state.shortcutBinding(for: action).label)
                     }
                 }
             } footer: {
-                Text("Нажмите на сочетание, чтобы изменить его.")
+                Text(L10n.text("Нажмите на сочетание, чтобы изменить его."))
             }
-            Button("Восстановить сочетания по умолчанию") { state.resetShortcuts() }
+            Button(L10n.text("Восстановить сочетания по умолчанию")) { state.resetShortcuts() }
                 .disabled(state.shortcutOverrides.isEmpty)
         }
         .formStyle(.grouped)
@@ -178,11 +178,11 @@ private struct ShortcutRecorderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(action.title).font(.headline)
-            Text("Нажмите сочетание с ⌘, ⌥ или ⌃.")
+            Text(L10n.text("Нажмите сочетание с ⌘, ⌥ или ⌃."))
             if let error { Text(error).font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Spacer()
-                Button("Отмена") { dismiss() }
+                Button(L10n.text("Отмена")) { dismiss() }
             }
         }
         .padding(20)
@@ -194,12 +194,12 @@ private struct ShortcutRecorderView: View {
                     dismiss()
                 } else if let binding = ShortcutBinding(event: event) {
                     if let conflict = state.assignShortcut(binding, to: action) {
-                        error = "Сочетание уже используется командой «\(conflict)»."
+                        error = L10n.text("Сочетание уже используется командой «\(conflict)».")
                     } else {
                         dismiss()
                     }
                 } else {
-                    error = "Выберите печатную клавишу, Tab или Return с модификатором."
+                    error = L10n.text("Выберите печатную клавишу, Tab или Return с модификатором.")
                 }
                 return nil
             }

@@ -44,9 +44,9 @@ enum SidebarTextSize: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .small: "Мелкий"
-        case .regular: "Обычный"
-        case .large: "Крупный"
+        case .small: L10n.text("Мелкий")
+        case .regular: L10n.text("Обычный")
+        case .large: L10n.text("Крупный")
         }
     }
 
@@ -66,8 +66,8 @@ enum SidebarDensity: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .regular: "Обычная"
-        case .compact: "Компактная"
+        case .regular: L10n.text("Обычная")
+        case .compact: L10n.text("Компактная")
         }
     }
 
@@ -78,41 +78,42 @@ enum SidebarDensity: String, CaseIterable {
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var updater: Updater
+    @AppStorage(InterfaceLanguage.defaultsKey) private var interfaceLanguage = InterfaceLanguage.system
     @AppStorage(SidebarTextSize.defaultsKey) private var sidebarTextSize = SidebarTextSize.regular
     @AppStorage(SidebarDensity.defaultsKey) private var sidebarDensity = SidebarDensity.compact
 
     var body: some View {
         TabView(selection: $state.settingsTab) {
             generalSettings
-                .tabItem { Label("Основные", systemImage: "gearshape") }
+                .tabItem { Label(L10n.text("Основные"), systemImage: "gearshape") }
                 .tag(SettingsTab.general)
             stylesSettings
-                .tabItem { Label("Стили", systemImage: "paintpalette") }
+                .tabItem { Label(L10n.text("Стили"), systemImage: "paintpalette") }
                 .tag(SettingsTab.styles)
             ShortcutSettingsView(state: state)
-                .tabItem { Label("Горячие клавиши", systemImage: "keyboard") }
+                .tabItem { Label(L10n.text("Горячие клавиши"), systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
         }
         .frame(width: 490, height: 510)
-        .navigationTitle("Настройки")
+        .navigationTitle(L10n.text("Настройки"))
     }
 
     private var stylesSettings: some View {
         Form {
             Section {
-                Picker("Тема", selection: $state.theme) {
+                Picker(L10n.text("Тема"), selection: $state.theme) {
                     ForEach(ThemeChoice.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             } header: {
-                Text("Режим оформления")
+                Text(L10n.text("Режим оформления"))
             } footer: {
-                Text("Для светлой и тёмной темы можно выбрать свой стиль.")
+                Text(L10n.text("Для светлой и тёмной темы можно выбрать свой стиль."))
             }
-            Section("Светлое оформление") {
+            Section(L10n.text("Светлое оформление")) {
                 styleChoices(AppearanceStyle.lightStyles, selection: $state.lightStyle)
             }
-            Section("Тёмное оформление") {
+            Section(L10n.text("Тёмное оформление")) {
                 styleChoices(AppearanceStyle.darkStyles, selection: $state.darkStyle)
             }
         }
@@ -159,44 +160,52 @@ struct SettingsView: View {
 
     private var generalSettings: some View {
         Form {
-            Section("Оформление") {
+            Section {
+                Picker(L10n.text("Язык интерфейса"), selection: $interfaceLanguage) {
+                    ForEach(InterfaceLanguage.allCases) { Text($0.title).tag($0) }
+                }
+                Text(L10n.text("Язык изменится после перезапуска приложения."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section(L10n.text("Оформление")) {
                 Stepper(value: Binding(get: { state.documentFontSize }, set: { state.setDocumentFontSize($0) }),
                         in: AppState.documentFontSizes) {
-                    LabeledContent("Размер шрифта документа", value: "\(state.documentFontSize)")
+                    LabeledContent(L10n.text("Размер шрифта документа"), value: "\(state.documentFontSize)")
                         .monospacedDigit()
                 }
-                Picker("Шрифт левой панели", selection: $sidebarTextSize) {
+                Picker(L10n.text("Шрифт левой панели"), selection: $sidebarTextSize) {
                     ForEach(SidebarTextSize.allCases, id: \.self) { size in
                         Text(size.title).tag(size)
                     }
                 }
                 .pickerStyle(.segmented)
-                Picker("Плотность левой панели", selection: $sidebarDensity) {
+                Picker(L10n.text("Плотность левой панели"), selection: $sidebarDensity) {
                     ForEach(SidebarDensity.allCases, id: \.self) { density in
                         Text(density.title).tag(density)
                     }
                 }
                 .pickerStyle(.segmented)
-                Picker("Правая панель", selection: $state.panel) {
+                Picker(L10n.text("Правая панель"), selection: $state.panel) {
                     ForEach(PanelState.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
-            Section("Порядок в правой панели") {
+            Section(L10n.text("Порядок в правой панели")) {
                 ForEach(state.inspectorOrder) { section in
                     inspectorOrderRow(section)
                 }
             }
-            Section("Обновления") {
-                Toggle("Проверять автоматически (не чаще раза в сутки)", isOn: $updater.autoCheck)
+            Section(L10n.text("Обновления")) {
+                Toggle(L10n.text("Проверять автоматически (не чаще раза в сутки)"), isOn: $updater.autoCheck)
                 HStack {
-                    Text("Установлена версия \(updater.currentVersionString)")
+                    Text(L10n.text("Установлена версия \(updater.currentVersionString)"))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let badge = updater.badge {
                         Button(badge) { updater.showSheet = true }
                     }
-                    Button("Проверить сейчас") { updater.checkFromMenu() }
+                    Button(L10n.text("Проверить сейчас")) { updater.checkFromMenu() }
                         .disabled(updater.isBusy)
                 }
             }
@@ -209,16 +218,16 @@ struct SettingsView: View {
             Text(section.title)
             Spacer()
             Button { state.moveInspectorSection(section, by: -1) } label: {
-                Label("Переместить «\(section.title)» вверх", systemImage: "arrow.up").labelStyle(.iconOnly)
+                Label(L10n.text("Переместить «\(section.title)» вверх"), systemImage: "arrow.up").labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
-            .hoverHint("Переместить вверх")
+            .hoverHint(L10n.text("Переместить вверх"))
             .disabled(state.inspectorOrder.first == section)
             Button { state.moveInspectorSection(section, by: 1) } label: {
-                Label("Переместить «\(section.title)» вниз", systemImage: "arrow.down").labelStyle(.iconOnly)
+                Label(L10n.text("Переместить «\(section.title)» вниз"), systemImage: "arrow.down").labelStyle(.iconOnly)
             }
             .buttonStyle(.bordered)
-            .hoverHint("Переместить вниз")
+            .hoverHint(L10n.text("Переместить вниз"))
             .disabled(state.inspectorOrder.last == section)
         }
     }
@@ -234,11 +243,11 @@ struct SettingsButton: View {
             if compact {
                 Image(systemName: "gearshape")
             } else {
-                Label("Настройки", systemImage: "gearshape").frame(maxWidth: .infinity)
+                Label(L10n.text("Настройки"), systemImage: "gearshape").frame(maxWidth: .infinity)
             }
         }
         .inspectorButtonStyle(compact: compact)
-        .hoverHint("Настройки (⌘,)")
-        .accessibilityLabel("Настройки")
+        .hoverHint(L10n.text("Настройки (⌘,)"))
+        .accessibilityLabel(L10n.text("Настройки"))
     }
 }

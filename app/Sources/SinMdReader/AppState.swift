@@ -10,9 +10,9 @@ enum ThemeChoice: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: return "Как в системе"
-        case .light: return "Светлая"
-        case .dark: return "Тёмная"
+        case .system: return L10n.text("Как в системе")
+        case .light: return L10n.text("Светлая")
+        case .dark: return L10n.text("Тёмная")
         }
     }
 
@@ -41,10 +41,10 @@ enum AppearanceStyle: String, Identifiable {
     var title: String {
         switch self {
         case .white: "Mac Light"
-        case .paper: "Бумага"
+        case .paper: L10n.text("Бумага")
         case .githubLight: "GitHub Light"
         case .graphite: "Mac Dark"
-        case .night: "Ночь"
+        case .night: L10n.text("Ночь")
         case .fallout: "Fallout"
         case .dracula: "Dracula"
         case .blulocoDark: "Bluloco Dark"
@@ -66,9 +66,9 @@ enum PanelState: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .open: return "Открыта"
-        case .compact: return "Компактная"
-        case .closed: return "Скрыта"
+        case .open: return L10n.text("Открыта")
+        case .compact: return L10n.text("Компактная")
+        case .closed: return L10n.text("Скрыта")
         }
     }
 
@@ -98,9 +98,9 @@ enum InspectorSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .tools: return "Инструменты"
-        case .contents: return "Содержание"
-        case .diagrams: return "Диаграммы"
+        case .tools: return L10n.text("Инструменты")
+        case .contents: return L10n.text("Содержание")
+        case .diagrams: return L10n.text("Диаграммы")
         }
     }
 
@@ -131,7 +131,7 @@ struct DocumentTab: Identifiable {
     var isDirty: Bool { !isDemo && markdown != savedMarkdown }
     var title: String {
         if let file { return isNote ? Note(id: file).title : file.lastPathComponent }
-        return isUntitled ? "Без названия" : "Добро пожаловать"
+        return isUntitled ? L10n.text("Без названия") : L10n.text("Добро пожаловать")
     }
 }
 
@@ -323,14 +323,14 @@ final class AppState: ObservableObject {
 
     var subtitle: String {
         guard let tab = activeTab else { return "" }
-        guard let file = tab.file else { return tab.isUntitled ? "Новый документ" : "демо-документ" }
-        if tab.isNote { return isDirty ? "Заметка • не сохранена" : "Заметка" }
+        guard let file = tab.file else { return tab.isUntitled ? L10n.text("Новый документ") : L10n.text("демо-документ") }
+        if tab.isNote { return isDirty ? L10n.text("Заметка • не сохранена") : L10n.text("Заметка") }
         let parent = file.deletingLastPathComponent().standardizedFileURL
         let folder = projects.first { Files.contains(parent, in: $0.id) }
         let shown = folder.flatMap { $0.id.path == "/" ? nil : $0 }.map {
             parent.pathComponents.dropFirst($0.id.pathComponents.count - 1).joined(separator: "/")
         }
-        return (shown ?? parent.path) + (isDirty ? " • не сохранено" : "")
+        return (shown ?? parent.path) + (isDirty ? L10n.text(" • не сохранено") : "")
     }
 
     var words: Int {
@@ -395,7 +395,7 @@ final class AppState: ObservableObject {
         }
         editor.onMissingFragment = { [weak self] id, fragment in
             guard let self, activeTabID == id else { return }
-            message = "Раздел «\(fragment)» не найден."
+            message = L10n.text("Раздел «\(fragment)» не найден.")
         }
         applyTheme()
         editor.setDocumentFontSize(documentFontSize)
@@ -456,7 +456,7 @@ final class AppState: ObservableObject {
             return
         }
         if command == "link" {
-            if let href = ask(title: "Адрес ссылки", value: "https://") { editor.setLink(href) }
+            if let href = ask(title: L10n.text("Адрес ссылки"), value: "https://") { editor.setLink(href) }
             return
         }
         editor.run(command: command)
@@ -479,7 +479,7 @@ final class AppState: ObservableObject {
         do {
             switch try ReadingLink.resolve(href, from: tab.file) {
             case .external(let url):
-                if !NSWorkspace.shared.open(url) { message = "Не удалось открыть ссылку." }
+                if !NSWorkspace.shared.open(url) { message = L10n.text("Не удалось открыть ссылку.") }
             case .fragment(let fragment):
                 editor.goto(fragment: fragment, documentID: id)
             case .document(let url, let fragment):
@@ -525,7 +525,7 @@ final class AppState: ObservableObject {
 
     func insertDiagram(_ code: String, draft: DiagramDraft) {
         guard let tab = tabs.first(where: { $0.id == draft.documentID }) else {
-            message = "Вкладка, для которой создана диаграмма, уже закрыта."
+            message = L10n.text("Вкладка, для которой создана диаграмма, уже закрыта.")
             return
         }
         guard !tab.isPlainText, !tab.isLoading else { return }
@@ -569,7 +569,7 @@ final class AppState: ObservableObject {
                 guard window.isVisible else { return }
                 if let destination {
                     try await output.exportPDF(to: destination)
-                    message = "PDF сохранён"
+                    message = L10n.text("PDF сохранён")
                 } else {
                     await output.printDocument(title: title, from: window)
                 }
@@ -627,7 +627,7 @@ final class AppState: ObservableObject {
         do {
             notesTree = try notesStore.tree(order: noteOrder)
         } catch {
-            message = "Не удалось загрузить заметки: \(error.localizedDescription)"
+            message = L10n.text("Не удалось загрузить заметки: \(error.localizedDescription)")
         }
     }
 
@@ -640,29 +640,29 @@ final class AppState: ObservableObject {
                 sidebarReveal = .note(note.id)
             }
         } catch {
-            message = "Не удалось создать заметку: \(error.localizedDescription)"
+            message = L10n.text("Не удалось создать заметку: \(error.localizedDescription)")
         }
     }
 
     @discardableResult
     func newNotesFolder(in parent: URL? = nil) -> Bool {
-        guard let name = askFolderName(title: "Новая папка заметок", value: "Новая папка") else { return false }
+        guard let name = askFolderName(title: L10n.text("Новая папка заметок"), value: L10n.text("Новая папка")) else { return false }
         do {
             let folder = try notesStore.createFolder(name, in: parent)
             showNoteFolder(folder.deletingLastPathComponent())
             return true
         } catch {
-            message = "Не удалось создать папку заметок: \(error.localizedDescription)"
+            message = L10n.text("Не удалось создать папку заметок: \(error.localizedDescription)")
             return false
         }
     }
 
     func renameNotesFolder(_ folder: URL) {
-        guard let name = askFolderName(title: "Переименовать папку заметок", value: folder.lastPathComponent) else { return }
+        guard let name = askFolderName(title: L10n.text("Переименовать папку заметок"), value: folder.lastPathComponent) else { return }
         do {
             try renameNotesFolder(folder, to: name)
         } catch {
-            message = "Не удалось переименовать папку заметок: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переименовать папку заметок: \(error.localizedDescription)")
         }
     }
 
@@ -679,7 +679,7 @@ final class AppState: ObservableObject {
             try moveNote(note, into: folder)
             return true
         } catch {
-            message = "Не удалось переместить заметку: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переместить заметку: \(error.localizedDescription)")
             return false
         }
     }
@@ -728,11 +728,11 @@ final class AppState: ObservableObject {
     }
 
     func renameNote(_ note: Note) {
-        guard let title = ask(title: "Переименовать заметку", value: note.title) else { return }
+        guard let title = ask(title: L10n.text("Переименовать заметку"), value: note.title) else { return }
         do {
             try renameNote(note, to: title)
         } catch {
-            message = "Не удалось переименовать заметку: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переименовать заметку: \(error.localizedDescription)")
         }
     }
 
@@ -760,9 +760,9 @@ final class AppState: ObservableObject {
 
     func trashNote(_ note: Note) {
         let alert = NSAlert()
-        alert.messageText = "Переместить заметку «\(note.title)» в Корзину?"
-        alert.addButton(withTitle: "Отмена").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "В Корзину").hasDestructiveAction = true
+        alert.messageText = L10n.text("Переместить заметку «\(note.title)» в Корзину?")
+        alert.addButton(withTitle: L10n.text("Отмена")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L10n.text("В Корзину")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
 
         do {
@@ -775,7 +775,7 @@ final class AppState: ObservableObject {
             if selected == note.id { selected = nil }
             refreshNotes()
         } catch {
-            message = "Не удалось переместить заметку в Корзину: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переместить заметку в Корзину: \(error.localizedDescription)")
         }
     }
 
@@ -789,7 +789,7 @@ final class AppState: ObservableObject {
                 try markdown.write(to: file, atomically: true, encoding: .utf8)
                 tab.savedMarkdown = markdown
             } catch {
-                message = "Не удалось сохранить заметку: \(error.localizedDescription)"
+                message = L10n.text("Не удалось сохранить заметку: \(error.localizedDescription)")
             }
         }
         tabs[index] = tab
@@ -801,8 +801,8 @@ final class AppState: ObservableObject {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = true
-        panel.prompt = "Добавить"
-        panel.message = "Выберите папки для левой панели"
+        panel.prompt = L10n.text("Добавить")
+        panel.message = L10n.text("Выберите папки для левой панели")
         guard panel.runModal() == .OK else { return }
         addFolders(panel.urls)
     }
@@ -881,23 +881,23 @@ final class AppState: ObservableObject {
     }
 
     func newSubfolder(in folder: URL) {
-        guard let name = askFolderName(title: "Новая подпапка", value: "Новая папка") else { return }
+        guard let name = askFolderName(title: L10n.text("Новая подпапка"), value: L10n.text("Новая папка")) else { return }
         do {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(name, isDirectory: true),
                                                     withIntermediateDirectories: false)
             setFolderExpanded(folder, true)
             refresh()
         } catch {
-            message = "Не удалось создать папку: \(error.localizedDescription)"
+            message = L10n.text("Не удалось создать папку: \(error.localizedDescription)")
         }
     }
 
     func renameFolder(_ folder: URL) {
-        guard let name = askFolderName(title: "Переименовать папку", value: folder.lastPathComponent) else { return }
+        guard let name = askFolderName(title: L10n.text("Переименовать папку"), value: folder.lastPathComponent) else { return }
         do {
             try renameFolder(folder, to: name)
         } catch {
-            message = "Не удалось переименовать папку: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переименовать папку: \(error.localizedDescription)")
         }
     }
 
@@ -937,12 +937,12 @@ final class AppState: ObservableObject {
     }
 
     func renameFile(_ file: URL) {
-        guard let name = askFolderName(title: "Переименовать файл", value: file.deletingPathExtension().lastPathComponent)
+        guard let name = askFolderName(title: L10n.text("Переименовать файл"), value: file.deletingPathExtension().lastPathComponent)
         else { return }
         do {
             try renameFile(file, to: name)
         } catch {
-            message = "Не удалось переименовать файл: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переименовать файл: \(error.localizedDescription)")
         }
     }
 
@@ -963,10 +963,10 @@ final class AppState: ObservableObject {
 
     func trashFolder(_ folder: URL) {
         let alert = NSAlert()
-        alert.messageText = "Переместить «\(folder.lastPathComponent)» в Корзину?"
-        alert.informativeText = "В Корзину попадёт папка со всем содержимым."
-        alert.addButton(withTitle: "Отмена").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "В Корзину").hasDestructiveAction = true
+        alert.messageText = L10n.text("Переместить «\(folder.lastPathComponent)» в Корзину?")
+        alert.informativeText = L10n.text("В Корзину попадёт папка со всем содержимым.")
+        alert.addButton(withTitle: L10n.text("Отмена")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L10n.text("В Корзину")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn else { return }
 
         let isNoteFolder = notesStore.containsFolder(folder)
@@ -992,7 +992,7 @@ final class AppState: ObservableObject {
             }
             saveSidebar()
         } catch {
-            message = "Не удалось переместить папку в Корзину: \(error.localizedDescription)"
+            message = L10n.text("Не удалось переместить папку в Корзину: \(error.localizedDescription)")
         }
     }
 
@@ -1048,7 +1048,7 @@ final class AppState: ObservableObject {
             activate(tab.id)
             return tab.id
         } catch {
-            message = "Не удалось открыть файл: \(error.localizedDescription)"
+            message = L10n.text("Не удалось открыть файл: \(error.localizedDescription)")
             return nil
         }
     }
@@ -1077,7 +1077,7 @@ final class AppState: ObservableObject {
                 if activeTabID == id { loadEditor(tab) }
             case .failure(let error):
                 closeTab(id)
-                message = "Не удалось открыть файл: \(error.localizedDescription)"
+                message = L10n.text("Не удалось открыть файл: \(error.localizedDescription)")
             }
         }
     }
@@ -1161,34 +1161,34 @@ final class AppState: ObservableObject {
         do {
             try markdown.write(to: url, atomically: true, encoding: .utf8)
             savedMarkdown = markdown
-            message = "Сохранено"
+            message = L10n.text("Сохранено")
         } catch {
-            message = "Ошибка сохранения: \(error.localizedDescription)"
+            message = L10n.text("Ошибка сохранения: \(error.localizedDescription)")
         }
     }
 
     func saveAs() {
         guard let id = activeTabID, saveAs(tabID: id) else { return }
-        message = "Сохранено"
+        message = L10n.text("Сохранено")
     }
 
     private func saveAs(tabID: DocumentTab.ID) -> Bool {
         guard let tab = tabs.first(where: { $0.id == tabID }), !tab.isLoading else { return false }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = tab.file?.lastPathComponent ?? "Без названия.md"
+        panel.nameFieldStringValue = tab.file?.lastPathComponent ?? L10n.text("Без названия.md")
         panel.directoryURL = projects.last?.id
         guard panel.runModal() == .OK, var url = panel.url,
               let index = tabs.firstIndex(where: { $0.id == tabID }) else { return false }
         if url.pathExtension.isEmpty {
             url = url.appendingPathExtension(tab.isPlainText ? "txt" : "md")
             guard !FileManager.default.fileExists(atPath: url.path) else {
-                message = "«\(url.lastPathComponent)» уже существует. Укажите полное имя с расширением."
+                message = L10n.text("«\(url.lastPathComponent)» уже существует. Укажите полное имя с расширением.")
                 return false
             }
         }
         let destination = url.resolvingSymlinksInPath().path
         guard !tabs.contains(where: { $0.id != tabID && $0.file?.resolvingSymlinksInPath().path == destination }) else {
-            message = "Этот файл уже открыт в другой вкладке. Выберите другое имя."
+            message = L10n.text("Этот файл уже открыт в другой вкладке. Выберите другое имя.")
             return false
         }
         do {
@@ -1211,14 +1211,14 @@ final class AppState: ObservableObject {
             refresh()
             return true
         } catch {
-            message = "Ошибка сохранения: \(error.localizedDescription)"
+            message = L10n.text("Ошибка сохранения: \(error.localizedDescription)")
             return false
         }
     }
 
     func newFile() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Без названия.md"
+        panel.nameFieldStringValue = L10n.text("Без названия.md")
         panel.directoryURL = currentFile?.deletingLastPathComponent() ?? projects.last?.id
         guard panel.runModal() == .OK, var url = panel.url else { return }
         if url.pathExtension.isEmpty { url = url.appendingPathExtension("md") }
@@ -1230,7 +1230,7 @@ final class AppState: ObservableObject {
             open(url)
             setMode(.wysiwyg)
         } catch {
-            message = "Не удалось создать файл: \(error.localizedDescription)"
+            message = L10n.text("Не удалось создать файл: \(error.localizedDescription)")
         }
     }
 
@@ -1253,11 +1253,11 @@ final class AppState: ObservableObject {
     private func confirmClosing(_ tab: DocumentTab) -> Bool {
         guard tab.isDirty else { return true }
         let alert = NSAlert()
-        alert.messageText = "Сохранить изменения в «\(tab.title)»?"
-        alert.informativeText = "Если не сохранить, правки будут потеряны."
-        alert.addButton(withTitle: "Сохранить")
-        alert.addButton(withTitle: "Не сохранять")
-        alert.addButton(withTitle: "Отмена")
+        alert.messageText = L10n.text("Сохранить изменения в «\(tab.title)»?")
+        alert.informativeText = L10n.text("Если не сохранить, правки будут потеряны.")
+        alert.addButton(withTitle: L10n.text("Сохранить"))
+        alert.addButton(withTitle: L10n.text("Не сохранять"))
+        alert.addButton(withTitle: L10n.text("Отмена"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             guard let file = tab.file else { return saveAs(tabID: tab.id) }
@@ -1266,7 +1266,7 @@ final class AppState: ObservableObject {
                 if let i = tabs.firstIndex(where: { $0.id == tab.id }) { tabs[i].savedMarkdown = tab.markdown }
                 return true
             } catch {
-                message = "Ошибка сохранения: \(error.localizedDescription)"
+                message = L10n.text("Ошибка сохранения: \(error.localizedDescription)")
                 return false
             }
         case .alertSecondButtonReturn:
@@ -1279,8 +1279,8 @@ final class AppState: ObservableObject {
     private func ask(title: String, value: String) -> String? {
         let alert = NSAlert()
         alert.messageText = title
-        alert.addButton(withTitle: "ОК")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: L10n.text("ОК"))
+        alert.addButton(withTitle: L10n.text("Отмена"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         field.stringValue = value
         alert.accessoryView = field
@@ -1292,7 +1292,7 @@ final class AppState: ObservableObject {
     private func askFolderName(title: String, value: String) -> String? {
         guard let name = ask(title: title, value: value)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         guard Files.isVisibleFolderName(name) else {
-            message = "Выберите имя, которое будет видно в дереве папок. Имена с точкой в начале, косой чертой или двоеточием не подходят."
+            message = L10n.text("Выберите имя, которое будет видно в дереве папок. Имена с точкой в начале, косой чертой или двоеточием не подходят.")
             return nil
         }
         return name

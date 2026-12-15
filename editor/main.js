@@ -26,6 +26,40 @@ import { createDocumentWidthControls } from './document-width.js';
 
 const $ = (id) => document.getElementById(id);
 const host = window.webkit?.messageHandlers;
+const language = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'ru';
+const labels = language === 'en' ? {
+  diagramUnavailable: 'Diagram rendering is unavailable',
+  diagramFailed: 'Couldn’t render the diagram',
+  placeholder: 'Start writing…',
+  untitled: 'Untitled',
+  text: 'text',
+  code: 'code',
+  link: 'link',
+  table: '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |',
+  tabChanged: 'The active tab has changed',
+  leftEdge: 'Left edge of the document',
+  rightEdge: 'Right edge of the document',
+  widthHint: 'Text width. Double-click to restore the default width.',
+} : {
+  diagramUnavailable: 'диаграммы недоступны',
+  diagramFailed: 'не удалось нарисовать диаграмму',
+  placeholder: 'Начните писать…',
+  untitled: 'Без названия',
+  text: 'текст',
+  code: 'код',
+  link: 'ссылка',
+  table: '| Колонка 1 | Колонка 2 |\n| --- | --- |\n|  |  |',
+  tabChanged: 'Вкладка уже переключена',
+  leftEdge: 'Левая граница документа',
+  rightEdge: 'Правая граница документа',
+  widthHint: 'Ширина текста. Двойной щелчок возвращает исходную ширину',
+};
+
+document.documentElement.lang = language;
+for (const handle of $('documentWidth').querySelectorAll('button')) {
+  handle.setAttribute('aria-label', handle.dataset.side === 'left' ? labels.leftEdge : labels.rightEdge);
+  handle.title = labels.widthHint;
+}
 
 function post(type, payload = {}) {
   host?.sinmd?.postMessage({ type, ...payload });
@@ -41,7 +75,7 @@ const documentWidth = createDocumentWidthControls({
 
 /** Diagrams are drawn by the app (JavaScriptCore + CoreText), not in this page. */
 async function drawDiagram(code, syntax) {
-  if (!host?.diagrams) return { error: 'диаграммы недоступны' };
+  if (!host?.diagrams) return { error: labels.diagramUnavailable };
   try {
     return await host.diagrams.postMessage({ code, syntax });
   } catch (e) {
@@ -99,7 +133,7 @@ const editor = new Editor({
     TaskList,
     TaskItem.configure({ nested: true }),
     Image,
-    Placeholder.configure({ placeholder: 'Начните писать…' }),
+    Placeholder.configure({ placeholder: labels.placeholder }),
     Markdown.configure({ html: true, tightLists: true, linkify: true, transformPastedText: true }),
   ],
   onUpdate() {
@@ -260,7 +294,7 @@ async function renderDiagrams(container, isCurrent = () => true) {
       slot.replaceWith(box);
     } else {
       slot.classList.add('diagram-error');
-      slot.title = res?.error ?? 'не удалось нарисовать диаграмму';
+      slot.title = res?.error ?? labels.diagramFailed;
     }
   }
 }
@@ -299,7 +333,7 @@ function reportToc() {
       if (m) items.push({ level: m[1].length, text: m[2].replace(/[*_`~]/g, ''), line: n });
     }
   } else {
-    items = headingEls().map((el) => ({ level: +el.tagName[1], text: el.textContent.trim() || 'Без названия' }));
+    items = headingEls().map((el) => ({ level: +el.tagName[1], text: el.textContent.trim() || labels.untitled }));
   }
   post('toc', { items });
 }
@@ -341,7 +375,7 @@ const WY = {
   redo: (c) => c.redo(),
 };
 
-function cmWrap(before, after = before, placeholder = 'текст') {
+function cmWrap(before, after = before, placeholder = labels.text) {
   const s = cm.state;
   cm.dispatch(s.changeByRange((r) => {
     const sel = s.sliceDoc(r.from, r.to);
@@ -393,10 +427,10 @@ function cmInsertBlock(text) {
 const SOURCE = {
   h1: () => cmLinePrefix('# '), h2: () => cmLinePrefix('## '), h3: () => cmLinePrefix('### '),
   p: () => cmLinePrefix(''), bold: () => cmWrap('**'), italic: () => cmWrap('*'),
-  strike: () => cmWrap('~~'), code: () => cmWrap('`', '`', 'код'),
+  strike: () => cmWrap('~~'), code: () => cmWrap('`', '`', labels.code),
   quote: () => cmLinePrefix('> '), ul: () => cmLinePrefix('- '), ol: () => cmLinePrefix('1. '),
-  task: () => cmLinePrefix('- [ ] '), codeblock: () => cmWrap('```\n', '\n```', 'код'),
-  table: () => cmInsertBlock('| Колонка 1 | Колонка 2 |\n| --- | --- |\n|  |  |'),
+  task: () => cmLinePrefix('- [ ] '), codeblock: () => cmWrap('```\n', '\n```', labels.code),
+  table: () => cmInsertBlock(labels.table),
   hr: () => cmInsertBlock('---'), undo: () => cmUndo(cm), redo: () => cmRedo(cm),
 };
 
@@ -504,7 +538,7 @@ window.sinmd = {
   },
 
   async printableHTML(documentID, title) {
-    if (state.documentID !== documentID) throw new Error('Вкладка уже переключена');
+    if (state.documentID !== documentID) throw new Error(labels.tabChanged);
     if (syncTimer) syncFromWysiwyg();
 
     const page = document.implementation.createHTMLDocument(title);
@@ -546,7 +580,7 @@ window.sinmd = {
   },
 
   link(href) {
-    if (state.mode === 'source') return cmWrap('[', `](${href})`, 'ссылка');
+    if (state.mode === 'source') return cmWrap('[', `](${href})`, labels.link);
     const chain = editor.chain().focus().extendMarkRange('link');
     if (!href) chain.unsetLink().run();
     else if (editor.state.selection.empty && !editor.isActive('link')) {

@@ -68,10 +68,10 @@ enum ReadingLink {
 
         var errorDescription: String? {
             switch self {
-            case .missingBase: return "Сохраните документ, чтобы перейти по относительной ссылке."
-            case .invalidAddress: return "Не удалось прочитать адрес ссылки."
-            case .unsupportedAddress: return "Этот адрес не поддерживается."
-            case .unsupportedDocument: return "Ссылка не ведёт на поддерживаемый Markdown-файл."
+            case .missingBase: return L10n.text("Сохраните документ, чтобы перейти по относительной ссылке.")
+            case .invalidAddress: return L10n.text("Не удалось прочитать адрес ссылки.")
+            case .unsupportedAddress: return L10n.text("Этот адрес не поддерживается.")
+            case .unsupportedDocument: return L10n.text("Ссылка не ведёт на поддерживаемый Markdown-файл.")
             }
         }
     }

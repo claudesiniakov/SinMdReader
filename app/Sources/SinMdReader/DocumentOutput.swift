@@ -13,8 +13,8 @@ enum DocumentOutputAction {
 
     var errorTitle: String {
         switch self {
-        case .print: return "Не удалось напечатать документ"
-        case .pdf: return "Не удалось экспортировать PDF"
+        case .print: return L10n.text("Не удалось напечатать документ")
+        case .pdf: return L10n.text("Не удалось экспортировать PDF")
         }
     }
 }
@@ -24,10 +24,10 @@ enum DocumentOutputError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .editorNotReady: return "Редактор ещё загружается."
-        case .missingDocument: return "Редактор не вернул содержимое документа."
-        case .pageNotReady: return "Не удалось загрузить страницу для печати."
-        case .exportFailed: return "Система печати не создала файл PDF."
+        case .editorNotReady: return L10n.text("Редактор ещё загружается.")
+        case .missingDocument: return L10n.text("Редактор не вернул содержимое документа.")
+        case .pageNotReady: return L10n.text("Не удалось загрузить страницу для печати.")
+        case .exportFailed: return L10n.text("Система печати не создала файл PDF.")
         }
     }
 }

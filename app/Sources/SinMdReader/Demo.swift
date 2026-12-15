@@ -1,7 +1,13 @@
 import Foundation
 
 enum Demo {
-    static let document = #"""
+    static let document: String = {
+        guard L10n.language == .english else { return russian }
+        let url = Res.dir.appendingPathComponent("en.lproj/Demo.md")
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? russian
+    }()
+
+    private static let russian = #"""
     # SinMdReader
 
     Нативное приложение для macOS: чтение и редактирование Markdown с **живыми

@@ -75,6 +75,12 @@ extension AppState {
 
         await pause(2.5)
 
+        let sampleName = "Example {1}.md"
+        expect(L10n.text("Настройки", language: .english) == "Settings" &&
+               L10n.text("Переместить «\(sampleName)» в Корзину?", language: .english) == "Move “Example {1}.md” to the Trash?" &&
+               L10n.text("Переместить «\(sampleName)» в Корзину?", language: .russian) == "Переместить «Example {1}.md» в Корзину?",
+               "локализация: английский каталог загружен, подстановка сохраняет исходные имена файлов")
+
         // Тема: по умолчанию как в системе — и окно, и страница; ручной выбор меняет оба.
         let startTheme = theme
         func pageTheme() async -> String {

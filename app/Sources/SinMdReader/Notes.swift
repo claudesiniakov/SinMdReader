@@ -65,7 +65,7 @@ struct NotesStore {
         let folder = try creationParent(parent)
         var number = 1
         while true {
-            let title = number == 1 ? "Новая заметка" : "Новая заметка \(number)"
+            let title = number == 1 ? L10n.text("Новая заметка") : L10n.text("Новая заметка \(number)")
             let url = fileURL(title: title, in: folder)
             do {
                 try Data().write(to: url, options: .withoutOverwriting)

@@ -80,7 +80,7 @@ final class Diagrams {
         let key = "\(syntax ?? "auto")\u{1}\(source)"
         if let hit = cache[key] { return hit }
         guard let render else {
-            return .failure(DiagramError(message: "рендер диаграмм не загружен"))
+            return .failure(DiagramError(message: L10n.text("рендер диаграмм не загружен")))
         }
         var arguments: [Any] = [source]
         arguments.append(syntax ?? NSNull())
@@ -90,7 +90,7 @@ final class Diagrams {
             result = .success(svg)
         } else {
             let message = value?.forProperty("error")?.toString()
-            result = .failure(DiagramError(message: message ?? "не удалось нарисовать диаграмму"))
+            result = .failure(DiagramError(message: message ?? L10n.text("не удалось нарисовать диаграмму")))
         }
         if cache.count > 200 { cache.removeAll() }
         cache[key] = result

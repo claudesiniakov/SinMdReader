@@ -14,7 +14,7 @@ enum DiagramSyntax: String, CaseIterable, Identifiable {
         case .d2: return "D2"
         case .dbml: return "DBML"
         case .structurizr: return "Structurizr DSL"
-        case .wardley: return "Карта Уордли"
+        case .wardley: return L10n.text("Карта Уордли")
         }
     }
 
@@ -23,31 +23,31 @@ enum DiagramSyntax: String, CaseIterable, Identifiable {
         case .mermaid:
             return """
             flowchart LR
-              A[Начало] --> B[Конец]
+              A[\(L10n.text("Начало"))] --> B[\(L10n.text("Конец"))]
             """
         case .plantuml:
             return """
             @startuml
-            actor "Пользователь" as User
+            actor "\(L10n.text("Пользователь"))" as User
             participant API
-            User -> API : Запрос
-            API --> User : Ответ
+            User -> API : \(L10n.text("Запрос"))
+            API --> User : \(L10n.text("Ответ"))
             @enduml
             """
         case .dot:
             return """
             digraph {
               rankdir=LR;
-              start [label="Начало"];
-              end [label="Конец"];
+              start [label="\(L10n.text("Начало"))"];
+              end [label="\(L10n.text("Конец"))"];
               start -> end;
             }
             """
         case .d2:
             return """
             direction: right
-            start: Начало
-            end: Конец
+            start: \(L10n.text("Начало"))
+            end: \(L10n.text("Конец"))
             start -> end
             """
         case .dbml:
@@ -68,9 +68,9 @@ enum DiagramSyntax: String, CaseIterable, Identifiable {
             return """
             workspace {
               model {
-                user = person "Пользователь"
-                app = softwareSystem "Приложение"
-                user -> app "Работает с документом"
+                user = person "\(L10n.text("Пользователь"))"
+                app = softwareSystem "\(L10n.text("Приложение"))"
+                user -> app "\(L10n.text("Работает с документом"))"
               }
               views {
                 systemContext app {
@@ -81,13 +81,16 @@ enum DiagramSyntax: String, CaseIterable, Identifiable {
             }
             """
         case .wardley:
+            let user = L10n.text("Пользователь")
+            let editor = L10n.language == .english ? "Editor" : "Редактор"
+            let storage = L10n.text("Хранилище")
             return """
-            title Сервис документов
-            anchor Пользователь [0.95, 0.65]
-            component Редактор [0.72, 0.58]
-            component Хранилище [0.38, 0.84]
-            Пользователь->Редактор
-            Редактор->Хранилище
+            title \(L10n.text("Сервис документов"))
+            anchor \(user) [0.95, 0.65]
+            component \(editor) [0.72, 0.58]
+            component \(storage) [0.38, 0.84]
+            \(user)->\(editor)
+            \(editor)->\(storage)
             """
         }
     }
@@ -129,20 +132,20 @@ struct DiagramComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Новая диаграмма · \(syntax.title)").font(.headline)
+            Text(L10n.text("Новая диаграмма · \(syntax.title)")).font(.headline)
             HSplitView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Код").foregroundStyle(.secondary)
+                    Text(L10n.text("Код")).foregroundStyle(.secondary)
                     TextEditor(text: $code)
                         .font(.system(.body, design: .monospaced))
                         .autocorrectionDisabled()
-                        .accessibilityLabel("Код диаграммы")
+                        .accessibilityLabel(L10n.text("Код диаграммы"))
                 }
                 .padding(.trailing, 10)
                 .frame(minWidth: 250, maxWidth: .infinity, maxHeight: .infinity)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Предпросмотр").foregroundStyle(.secondary)
+                    Text(L10n.text("Предпросмотр")).foregroundStyle(.secondary)
                     previewPane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -152,9 +155,9 @@ struct DiagramComposer: View {
 
             HStack {
                 Spacer()
-                Button("Отмена") { dismiss() }
+                Button(L10n.text("Отмена")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Вставить диаграмму") {
+                Button(L10n.text("Вставить диаграмму")) {
                     dismiss()
                     onInsert(code)
                 }
@@ -179,7 +182,7 @@ struct DiagramComposer: View {
 
     @ViewBuilder private var previewPane: some View {
         if codeIsEmpty {
-            Text("Введите код диаграммы").foregroundStyle(.secondary)
+            Text(L10n.text("Введите код диаграммы")).foregroundStyle(.secondary)
         } else {
             switch preview {
             case .some(.success(let svg)):
@@ -192,7 +195,7 @@ struct DiagramComposer: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             case nil:
-                ProgressView().controlSize(.small).accessibilityLabel("Предпросмотр диаграммы")
+                ProgressView().controlSize(.small).accessibilityLabel(L10n.text("Предпросмотр диаграммы"))
             }
         }
     }

@@ -74,10 +74,10 @@ final class Updater: ObservableObject {
     /// Строка в строке состояния окна; nil — показывать нечего.
     var badge: String? {
         switch state {
-        case let .available(r): return "Доступна версия \(r.version)"
-        case let .downloading(r, percent): return "Загрузка \(r.version)… \(percent) %"
-        case .installing: return "Перезапуск…"
-        case .failed(_, .some): return "Обновление не удалось"
+        case let .available(r): return L10n.text("Доступна версия \(r.version)")
+        case let .downloading(r, percent): return L10n.text("Загрузка \(r.version)… \(percent) %")
+        case .installing: return L10n.text("Перезапуск…")
+        case .failed(_, .some): return L10n.text("Обновление не удалось")
         default: return nil
         }
     }
@@ -110,7 +110,7 @@ final class Updater: ObservableObject {
             UserDefaults.standard.set(lastCheck, forKey: Keys.lastCheck)
             guard let release, currentVersion.map({ release.version > $0 }) ?? true else {
                 state = .upToDate
-                if userInitiated { inform("Установлена последняя версия", "SinMdReader \(currentVersionString) — актуальная версия.") }
+                if userInitiated { inform(L10n.text("Установлена последняя версия"), L10n.text("SinMdReader \(currentVersionString) — актуальная версия.")) }
                 return
             }
             state = .available(release)
@@ -119,7 +119,7 @@ final class Updater: ObservableObject {
             // Фоновая проверка ошибок не показывает — только ручная.
             if userInitiated {
                 state = .failed(error.localizedDescription, nil)
-                inform("Не удалось проверить обновления", error.localizedDescription)
+                inform(L10n.text("Не удалось проверить обновления"), error.localizedDescription)
             } else {
                 state = previous == .checking ? .idle : previous
             }
@@ -186,14 +186,14 @@ final class Updater: ObservableObject {
     var installBlocker: String? {
         let bundle = Self.installURL
         if bundle.pathExtension != "app" || currentVersion == nil {
-            return "Приложение запущено не из собранного SinMdReader.app"
+            return L10n.text("Приложение запущено не из собранного SinMdReader.app")
         }
         if bundle.path.contains("/AppTranslocation/") {
-            return "Перенесите SinMdReader в «Программы» через Finder и запустите оттуда"
+            return L10n.text("Перенесите SinMdReader в «Программы» через Finder и запустите оттуда")
         }
         let folder = bundle.deletingLastPathComponent().path
         if !FileManager.default.isWritableFile(atPath: folder) {
-            return "Нет права записи в папку \(folder)"
+            return L10n.text("Нет права записи в папку \(folder)")
         }
         return nil
     }
@@ -201,7 +201,7 @@ final class Updater: ObservableObject {
     func install() {
         guard let release = offered, installTask == nil, !isBusy else { return }
         if let blocker = installBlocker {
-            UpdateLog.write("Установка невозможна: \(blocker); бандл \(Self.installURL.path)")
+            UpdateLog.write(L10n.text("Установка невозможна: \(blocker); бандл \(Self.installURL.path)"))
             state = .failed(blocker, release)
             return
         }
@@ -216,7 +216,7 @@ final class Updater: ObservableObject {
     func installLatestNow() async {
         await check(userInitiated: false)
         guard case .available = state else {
-            UpdateLog.write("SINMD_UPDATE_NOW: устанавливать нечего, состояние \(state)")
+            UpdateLog.write(L10n.text("SINMD_UPDATE_NOW: устанавливать нечего, состояние \(state)"))
             NSLog("update: устанавливать нечего, состояние %@", "\(state)")
             return
         }
@@ -224,7 +224,7 @@ final class Updater: ObservableObject {
     }
 
     private func install(_ release: ReleaseInfo) async {
-        UpdateLog.write("— Обновление \(currentVersionString) → \(release.version), бандл \(Self.installURL.path)")
+        UpdateLog.write(L10n.text("— Обновление \(currentVersionString) → \(release.version), бандл \(Self.installURL.path)"))
         state = .downloading(release, 0)
         let work = FileManager.default.temporaryDirectory
             .appendingPathComponent("SinMdReader-update-\(UUID().uuidString)", isDirectory: true)
@@ -237,42 +237,42 @@ final class Updater: ObservableObject {
             let code = try await Self.download(release.archiveURL, to: archive) { [weak self] fraction in
                 Task { @MainActor in self?.report(fraction, for: release) }
             }
-            guard code == 200 else { throw UpdateError("Не удалось скачать обновление (HTTP \(code))") }
+            guard code == 200 else { throw UpdateError(L10n.text("Не удалось скачать обновление (HTTP \(code))")) }
             state = .downloading(release, 100)
             let size = (try? FileManager.default.attributesOfItem(atPath: archive.path)[.size] as? Int64) ?? 0
             guard size <= UpdateSignature.maxArchiveBytes else {
-                throw UpdateError("Архив обновления слишком большой — установка отменена")
+                throw UpdateError(L10n.text("Архив обновления слишком большой — установка отменена"))
             }
             if release.archiveSize > 0, size != release.archiveSize {
-                throw UpdateError("Размер архива не совпал с релизом — установка отменена")
+                throw UpdateError(L10n.text("Размер архива не совпал с релизом — установка отменена"))
             }
 
             guard let sumURL = release.checksumURL else {
-                throw UpdateError("В релизе нет контрольной суммы — установка отменена")
+                throw UpdateError(L10n.text("В релизе нет контрольной суммы — установка отменена"))
             }
             let (sumData, sumResponse) = try await UpdateNetwork.session.data(from: sumURL)
             guard (sumResponse as? HTTPURLResponse)?.statusCode == 200, sumData.count <= 1024,
                   let expected = UpdateVerifier.parseChecksum(String(decoding: sumData, as: UTF8.self)) else {
-                throw UpdateError("Некорректная контрольная сумма в релизе")
+                throw UpdateError(L10n.text("Некорректная контрольная сумма в релизе"))
             }
             let actual = try await Self.background { try UpdateVerifier.sha256(of: archive) }
             guard actual == expected else {
-                throw UpdateError("Контрольная сумма архива не совпала — установка отменена")
+                throw UpdateError(L10n.text("Контрольная сумма архива не совпала — установка отменена"))
             }
 
             // Офлайн-подпись проверяется до распаковки: чужой архив не попадает даже в ditto.
             guard let signatureURL = release.signatureURL else {
-                throw UpdateError("В релизе нет подписи обновления — установка отменена")
+                throw UpdateError(L10n.text("В релизе нет подписи обновления — установка отменена"))
             }
             let (signatureData, signatureResponse) = try await UpdateNetwork.session.data(from: signatureURL)
             guard (signatureResponse as? HTTPURLResponse)?.statusCode == 200,
                   signatureData.count <= UpdateSignature.maxSignatureBytes,
                   let signature = UpdateSignature.parse(String(decoding: signatureData, as: UTF8.self)) else {
-                throw UpdateError("Некорректная подпись обновления в релизе")
+                throw UpdateError(L10n.text("Некорректная подпись обновления в релизе"))
             }
             let signed = try await Self.background { try UpdateSignature.isValid(signature: signature, forArchiveAt: archive) }
-            guard signed else { throw UpdateError("Подпись архива не совпала — установка отменена") }
-            UpdateLog.write("Подпись архива подтверждена")
+            guard signed else { throw UpdateError(L10n.text("Подпись архива не совпала — установка отменена")) }
+            UpdateLog.write(L10n.text("Подпись архива подтверждена"))
 
             let newApp = try await Self.background { try Self.unpack(archive: archive, in: work) }
             try await Self.background { try Self.verify(newApp: newApp, expected: release.version) }
@@ -280,16 +280,16 @@ final class Updater: ObservableObject {
             state = .installing(release)
             try launchReplacement(newApp: newApp)
             try? await Task.sleep(nanoseconds: 300_000_000)
-            UpdateLog.write("Завершение приложения для замены")
+            UpdateLog.write(L10n.text("Завершение приложения для замены"))
             NSApp.terminate(nil)
             // Скрипт замены ждёт нашего PID: если штатный выход не сработал, завершаемся сами.
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             exit(0)
         } catch {
-            UpdateLog.write("Ошибка: \(error.localizedDescription)")
+            UpdateLog.write(L10n.text("Ошибка: \(error.localizedDescription)"))
             NSLog("update: ошибка — %@", error.localizedDescription)
             try? FileManager.default.removeItem(at: work)
-            state = .failed(error.localizedDescription + "\nЖурнал: ~/Library/Logs/SinMdReader/update.log", release)
+            state = .failed(error.localizedDescription + L10n.text("\nЖурнал: ~/Library/Logs/SinMdReader/update.log"), release)
         }
     }
 
@@ -312,7 +312,7 @@ final class Updater: ObservableObject {
             let task = UpdateNetwork.session.downloadTask(with: url) { location, response, error in
                 box.observation = nil
                 if box.tooLarge {
-                    continuation.resume(throwing: UpdateError("Архив обновления слишком большой — установка отменена"))
+                    continuation.resume(throwing: UpdateError(L10n.text("Архив обновления слишком большой — установка отменена")))
                     return
                 }
                 if let error {
@@ -320,7 +320,7 @@ final class Updater: ObservableObject {
                     return
                 }
                 guard let location else {
-                    continuation.resume(throwing: UpdateError("Загрузка не вернула файл"))
+                    continuation.resume(throwing: UpdateError(L10n.text("Загрузка не вернула файл")))
                     return
                 }
                 do {
@@ -358,7 +358,7 @@ final class Updater: ObservableObject {
         let items = (try? FileManager.default.contentsOfDirectory(atPath: unpacked.path)) ?? []
         let newApp = unpacked.appendingPathComponent("SinMdReader.app")
         guard items == ["SinMdReader.app"], FileManager.default.fileExists(atPath: newApp.path) else {
-            throw UpdateError("В архиве должно быть только приложение SinMdReader.app")
+            throw UpdateError(L10n.text("В архиве должно быть только приложение SinMdReader.app"))
         }
         return newApp
     }
@@ -366,11 +366,11 @@ final class Updater: ObservableObject {
     nonisolated static func verify(newApp: URL, expected: AppVersion) throws {
         guard let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist")),
               info["CFBundleIdentifier"] as? String == bundleID else {
-            throw UpdateError("Архив содержит другое приложение")
+            throw UpdateError(L10n.text("Архив содержит другое приложение"))
         }
         let version = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init)
         guard version == expected else {
-            throw UpdateError("Версия в архиве (\(version?.description ?? "?")) не совпадает с релизом \(expected)")
+            throw UpdateError(L10n.text("Версия в архиве (\(version?.description ?? "?")) не совпадает с релизом \(expected)"))
         }
         try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=\(codeRequirement)", newApp.path])
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
@@ -391,10 +391,10 @@ final class Updater: ObservableObject {
         let name = (tool as NSString).lastPathComponent
         if done.wait(timeout: .now() + timeout) == .timedOut {
             p.terminate()
-            throw UpdateError("\(name) не ответил за \(Int(timeout)) с")
+            throw UpdateError(L10n.text("\(name) не ответил за \(Int(timeout)) с"))
         }
-        UpdateLog.write("\(name) → код \(p.terminationStatus)")
-        guard p.terminationStatus == 0 else { throw UpdateError("\(name) завершился с кодом \(p.terminationStatus)") }
+        UpdateLog.write(L10n.text("\(name) → код \(p.terminationStatus)"))
+        guard p.terminationStatus == 0 else { throw UpdateError(L10n.text("\(name) завершился с кодом \(p.terminationStatus)")) }
         return p.terminationStatus
     }
 
@@ -409,7 +409,7 @@ final class Updater: ObservableObject {
               let token = UUID(uuidString: value) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             FileManager.default.createFile(atPath: launchMarker(token).path, contents: Data())
-            UpdateLog.write("Новая версия запустилась")
+            UpdateLog.write(L10n.text("Новая версия запустилась"))
         }
     }
 
@@ -468,7 +468,7 @@ final class Updater: ObservableObject {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
-        UpdateLog.write("Скрипт замены запущен, PID \(p.processIdentifier)")
+        UpdateLog.write(L10n.text("Скрипт замены запущен, PID \(p.processIdentifier)"))
     }
 }
 
@@ -519,13 +519,13 @@ struct UpdateSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let release = updater.offered {
-                Text("Доступна версия \(release.version.description)").font(.title3.weight(.semibold))
-                Text("Установлена \(updater.currentVersionString). Обновление проверяется по контрольной сумме и офлайн-подписи, после установки приложение перезапустится.")
+                Text(L10n.text("Доступна версия \(release.version.description)")).font(.title3.weight(.semibold))
+                Text(L10n.text("Установлена \(updater.currentVersionString). Обновление проверяется по контрольной сумме и офлайн-подписи, после установки приложение перезапустится."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ScrollView {
-                    Text(release.notes.isEmpty ? AttributedString("Заметки к выпуску — на странице релиза.") : notes)
+                    Text(release.notes.isEmpty ? AttributedString(L10n.text("Заметки к выпуску — на странице релиза.")) : notes)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -535,9 +535,9 @@ struct UpdateSheet: View {
 
                 switch updater.state {
                 case let .downloading(_, percent):
-                    ProgressView(value: Double(percent), total: 100) { Text("Загрузка… \(percent) %") }
+                    ProgressView(value: Double(percent), total: 100) { Text(L10n.text("Загрузка… \(percent) %")) }
                 case .installing:
-                    ProgressView { Text("Перезапуск…") }
+                    ProgressView { Text(L10n.text("Перезапуск…")) }
                 default:
                     EmptyView()
                 }
@@ -548,18 +548,18 @@ struct UpdateSheet: View {
                 }
 
                 HStack {
-                    Button("Страница релиза") { NSWorkspace.shared.open(release.pageURL) }
+                    Button(L10n.text("Страница релиза")) { NSWorkspace.shared.open(release.pageURL) }
                     Spacer()
-                    Button("Позже") { dismiss() }
+                    Button(L10n.text("Позже")) { dismiss() }
                         .keyboardShortcut(.cancelAction)
                         .disabled(updater.isBusy)
-                    Button(updater.failure == nil ? "Обновить и перезапустить" : "Повторить") { updater.install() }
+                    Button(updater.failure == nil ? L10n.text("Обновить и перезапустить") : L10n.text("Повторить")) { updater.install() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(updater.isBusy || updater.installBlocker != nil)
                 }
             } else {
-                Text("Обновлений нет")
-                Button("Закрыть") { dismiss() }
+                Text(L10n.text("Обновлений нет"))
+                Button(L10n.text("Закрыть")) { dismiss() }
             }
         }
         .padding(20)
