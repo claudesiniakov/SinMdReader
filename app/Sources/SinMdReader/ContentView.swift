@@ -143,6 +143,7 @@ struct Sidebar: View {
     @State private var selectedNoteTagIDs: Set<UUID> = []
     @State private var collapsedSearchFolders: Set<URL> = []
     @State private var collapsedNoteSearchFolders: Set<URL> = []
+    @State private var noteDrag: NoteDrag?
 
     private var selection: Binding<URL?> {
         Binding(get: { state.selected }, set: { if let url = $0 { state.openIfFile(url) } })
@@ -340,12 +341,13 @@ struct Sidebar: View {
                 if node.isDirectory {
                     let isProject = !isNotes && row.depth == 0
                     SidebarFolderRow(folder: node, depth: row.depth, isProject: isProject, isNotes: isNotes,
-                                     textFont: textSize.font, density: density,
+                                     textFont: textSize.font, density: density, noteDrag: $noteDrag,
                                      expanded: expansion(for: node.id, defaultExpanded: isProject,
                                                          duringSearch: collapsedSearchFolders),
                                      resetNoteFilters: resetNoteFilters)
                 } else if isNotes {
-                    SidebarNoteRow(note: Note(id: node.id), textFont: textSize.font, depth: row.depth, density: density)
+                    SidebarNoteRow(note: Note(id: node.id), textFont: textSize.font, depth: row.depth,
+                                   density: density, noteDrag: $noteDrag)
                 } else {
                     SidebarTaggedRow(matches: state.documentTags.matches(at: node.id),
                                      density: density,
@@ -484,28 +486,27 @@ private struct SidebarName: View {
     }
 }
 
-private struct NoteDragPayload: Codable, Transferable {
-    let url: URL
-
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "com.claudesiniakov.sinmdreader.note", conformingTo: .data))
-            .visibility(.ownProcess)
-    }
-}
-
 private struct SidebarNoteRow: View {
     @EnvironmentObject private var state: AppState
     let note: Note
     let textFont: Font?
     let depth: Int
     let density: SidebarDensity
+    @Binding var noteDrag: NoteDrag?
 
     var body: some View {
         SidebarTaggedRow(matches: state.documentTags.matches(at: note.id, inheriting: false), density: density) {
             SidebarName(note.title, systemImage: "note.text", font: textFont, density: density)
         }
-        .draggable(NoteDragPayload(url: note.id))
         .modifier(SidebarTreeIndent(depth: depth, density: density))
+        .onDrag {
+            let drag = NoteDrag(url: note.id)
+            noteDrag = drag
+            return drag.itemProvider()
+        }
+        .modifier(NoteDropTarget(url: note.id, isFolder: false, drag: $noteDrag) { source, after in
+            state.placeNote(source, nextTo: note.id, after: after)
+        })
         .tag(note.id)
         .id(note.id)
         .contextMenu {
@@ -532,27 +533,22 @@ private struct SidebarNoteRow: View {
 
 private struct SidebarFolderRow: View {
     @EnvironmentObject private var state: AppState
-    @State private var isDropTargeted = false
     let folder: FileNode
     let depth: Int
     let isProject: Bool
     let isNotes: Bool
     let textFont: Font?
     let density: SidebarDensity
+    @Binding var noteDrag: NoteDrag?
     @Binding var expanded: Bool
     let resetNoteFilters: () -> Void
 
     var body: some View {
         if isNotes {
             row
-                .background(isDropTargeted ? Color.accentColor.opacity(0.16) : .clear,
-                            in: RoundedRectangle(cornerRadius: 5))
-                .dropDestination(for: NoteDragPayload.self) { payloads, _ in
-                    guard payloads.count == 1, let payload = payloads.first,
-                          state.moveNote(Note(id: payload.url), to: folder.id) else { return false }
-                    if !expanded { expanded = true }
-                    return true
-                } isTargeted: { isDropTargeted = $0 }
+                .modifier(NoteDropTarget(url: folder.id, isFolder: true, drag: $noteDrag) { source, _ in
+                    if state.moveNote(Note(id: source), to: folder.id), !expanded { expanded = true }
+                })
         } else {
             row
         }

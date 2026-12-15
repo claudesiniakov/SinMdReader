@@ -632,6 +632,11 @@ extension AppState {
             expect(notesTree?.matchingFileNames("переименованная")?.fileBranch(to: moved) != nil &&
                    notesTree?.matchingFileNames("переименованная")?.fileBranch(to: nestedNote.id) == nil,
                    "заметки: поиск сохраняет ветку найденной заметки")
+            expect(placeNote(moved, nextTo: nestedNote.id, after: false),
+                   "заметки: файл можно поставить перед соседней заметкой")
+            refreshNotes()
+            expect(notesTree?.folders.first { $0.id == nested }?.children?.map(\.id) == [moved, nestedNote.id],
+                   "заметки: ручной порядок сохраняется после повторного чтения дерева")
             try renameNotesFolder(folder, to: "Проекты")
             guard let relocated = currentFile else {
                 expect(false, "заметки: у заметки в переименованной папке есть путь")
@@ -643,6 +648,9 @@ extension AppState {
                    documentTags.directIDs(at: relocated) == [noteTag.id] &&
                    notesTree?.fileBranch(to: second.id) != nil,
                    "заметки: переименование папки переносит ветку и сохраняет заметки в корне")
+            let renamedFolder = relocated.deletingLastPathComponent()
+            expect(notesTree?.folders.first { $0.id.path == renamedFolder.path }?.children?.first?.id == relocated,
+                   "заметки: ручной порядок сохраняется при переименовании папки")
             editor.webView.evaluateJavaScript("sinmd.insert('Правка после перемещения')", completionHandler: nil)
             await pause(0.5)
             expect((try? String(contentsOf: relocated, encoding: .utf8))?.contains("Правка после перемещения") == true,

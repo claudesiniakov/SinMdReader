@@ -71,6 +71,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>UTTypeIdentifier</key><string>com.claudesiniakov.sinmdreader.tab</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
     </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.claudesiniakov.sinmdreader.note</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    </dict>
   </array>
   <key>CFBundleDocumentTypes</key>
   <array>

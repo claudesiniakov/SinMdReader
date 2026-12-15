@@ -157,6 +157,10 @@ final class AppState: ObservableObject {
     @Published private var folderExpansion: [String: Bool] = [:]
     private let sidebarDefaults: UserDefaults?
     private static let sidebarKey = "sidebarFolders"
+    private static let noteOrderKey = "noteOrder"
+    private var noteOrder: [String] = [] {
+        didSet { sidebarDefaults?.set(noteOrder, forKey: Self.noteOrderKey) }
+    }
     private static let documentTagsKey = "documentTags"
     @Published private(set) var documentTags = DocumentTags()
     @Published var tagTarget: DocumentTagTarget?
@@ -342,6 +346,7 @@ final class AppState: ObservableObject {
                 .appendingPathComponent("Notes", isDirectory: true)
         notesStore = NotesStore(directory: notesDirectory)
         sidebarDefaults = isSelfCheck ? nil : .standard
+        noteOrder = sidebarDefaults?.stringArray(forKey: Self.noteOrderKey) ?? []
         if !isSelfCheck, let data = UserDefaults.standard.data(forKey: ShortcutBinding.defaultsKey),
            let saved = try? JSONDecoder().decode([String: ShortcutBinding].self, from: data) {
             shortcutOverrides = saved.filter { ShortcutAction(rawValue: $0.key) != nil && $0.value.isValid }
@@ -620,7 +625,7 @@ final class AppState: ObservableObject {
 
     func refreshNotes() {
         do {
-            notesTree = try notesStore.tree()
+            notesTree = try notesStore.tree(order: noteOrder)
         } catch {
             message = "Не удалось загрузить заметки: \(error.localizedDescription)"
         }
@@ -685,6 +690,28 @@ final class AppState: ObservableObject {
         relocateNoteItems(from: note.id, tagSource: tagSource, to: moved.id)
     }
 
+    @discardableResult
+    func placeNote(_ source: URL, nextTo target: URL, after: Bool) -> Bool {
+        guard source.path != target.path, notesTree?.fileBranch(to: source) != nil else { return false }
+        let folder = target.deletingLastPathComponent()
+        let siblings = notesTree?.folders.first { $0.id.path == folder.path }?.children ?? []
+        let currentOrder = siblings.filter { !$0.isDirectory }.map(\.id.path)
+        let sameFolder = source.deletingLastPathComponent().path == folder.path
+        let destination = folder.appendingPathComponent(source.lastPathComponent, isDirectory: false)
+        var reordered = currentOrder.filter { $0 != source.path }
+        guard let index = reordered.firstIndex(of: target.path) else { return false }
+        reordered.insert(destination.path, at: after ? index + 1 : index)
+        if sameFolder {
+            guard reordered != currentOrder else { return false }
+        } else {
+            guard moveNote(Note(id: source), to: folder) else { return false }
+        }
+        let reorderedPaths = Set(reordered)
+        noteOrder = noteOrder.filter { !reorderedPaths.contains($0) } + reordered
+        refreshNotes()
+        return true
+    }
+
     private func showNoteFolder(_ folder: URL) {
         expandNoteFolder(folder)
         refreshNotes()
@@ -719,6 +746,13 @@ final class AppState: ObservableObject {
         let tagDestination = DocumentTags.path(for: destination)
         guard tagSource != tagDestination else { return }
         updateDocumentTags { $0.relocate(from: tagSource, to: tagDestination) }
+        if isFolder || source.deletingLastPathComponent().path == destination.deletingLastPathComponent().path {
+            noteOrder = noteOrder.map {
+                Files.relocating(URL(fileURLWithPath: $0, isDirectory: false), from: source, to: destination).path
+            }
+        } else {
+            noteOrder.removeAll { $0 == source.path }
+        }
         if isFolder { relocateFolderExpansion(from: source, to: destination) }
         relocateOpenFiles(from: source, to: destination)
         showNoteFolder(destination.deletingLastPathComponent())
@@ -733,6 +767,7 @@ final class AppState: ObservableObject {
 
         do {
             try FileManager.default.trashItem(at: note.id, resultingItemURL: nil)
+            noteOrder.removeAll { $0 == note.id.path }
             updateDocumentTags { $0.removeAssignments(at: note.id) }
             let previousIndex = activeIndex ?? 0
             tabs.removeAll { $0.file == note.id }
@@ -951,6 +986,7 @@ final class AppState: ObservableObject {
             if activeTab == nil { selectTabAfterClosing(at: previousIndex) }
             refresh()
             if isNoteFolder {
+                noteOrder.removeAll { Files.contains(URL(fileURLWithPath: $0), in: folder) }
                 updateDocumentTags { $0.removeAssignments(in: folder) }
                 refreshNotes()
             }

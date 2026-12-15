@@ -24,11 +24,12 @@ struct NotesStore {
         return folder.path != root.path && Files.contains(folder, in: root)
     }
 
-    func tree() throws -> FileNode {
-        try scan(root)
+    func tree(order: [String] = []) throws -> FileNode {
+        let positions = Dictionary(order.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+        return try scan(root, positions: positions)
     }
 
-    private func scan(_ folder: URL) throws -> FileNode {
+    private func scan(_ folder: URL, positions: [String: Int]) throws -> FileNode {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         var children: [FileNode] = []
         do {
@@ -40,7 +41,7 @@ struct NotesStore {
             for url in entries {
                 guard let values = try? url.resourceValues(forKeys: keys), values.isSymbolicLink != true else { continue }
                 if values.isDirectory == true {
-                    children.append(try scan(url))
+                    children.append(try scan(url, positions: positions))
                 } else if values.isRegularFile == true, url.pathExtension.lowercased() == "md" {
                     let note = Note(id: url.resolvingSymlinksInPath())
                     children.append(FileNode(id: note.id, name: note.title, isDirectory: false, children: nil))
@@ -50,8 +51,11 @@ struct NotesStore {
             // The library or a folder may not exist yet.
         }
         children.sort {
-            $0.isDirectory != $1.isDirectory ? $0.isDirectory
-                : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
+            let left = positions[$0.id.path] ?? Int.max
+            let right = positions[$1.id.path] ?? Int.max
+            if left != right { return left < right }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
         return FileNode(id: URL(fileURLWithPath: folder.path, isDirectory: true),
                         name: folder.lastPathComponent, isDirectory: true, children: children)
