@@ -692,19 +692,21 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func placeNote(_ source: URL, nextTo target: URL, after: Bool) -> Bool {
-        guard source.path != target.path, notesTree?.fileBranch(to: source) != nil else { return false }
-        let folder = target.deletingLastPathComponent()
-        let siblings = notesTree?.folders.first { $0.id.path == folder.path }?.children ?? []
+        guard let tree = notesTree,
+              let sourceBranch = tree.fileBranch(to: source), let sourceFile = sourceBranch.last,
+              let targetBranch = tree.fileBranch(to: target), let targetFile = targetBranch.last,
+              let folder = targetBranch.dropLast().last, sourceFile != targetFile else { return false }
+        let siblings = tree.folders.first { $0.id == folder }?.children ?? []
         let currentOrder = siblings.filter { !$0.isDirectory }.map(\.id.path)
-        let sameFolder = source.deletingLastPathComponent().path == folder.path
-        let destination = folder.appendingPathComponent(source.lastPathComponent, isDirectory: false)
-        var reordered = currentOrder.filter { $0 != source.path }
-        guard let index = reordered.firstIndex(of: target.path) else { return false }
+        let sameFolder = sourceBranch.dropLast().last == folder
+        let destination = sameFolder ? sourceFile : folder.appendingPathComponent(sourceFile.lastPathComponent, isDirectory: false)
+        var reordered = currentOrder.filter { $0 != sourceFile.path }
+        guard let index = reordered.firstIndex(of: targetFile.path) else { return false }
         reordered.insert(destination.path, at: after ? index + 1 : index)
         if sameFolder {
             guard reordered != currentOrder else { return false }
         } else {
-            guard moveNote(Note(id: source), to: folder) else { return false }
+            guard moveNote(Note(id: sourceFile), to: folder) else { return false }
         }
         let reorderedPaths = Set(reordered)
         noteOrder = noteOrder.filter { !reorderedPaths.contains($0) } + reordered
